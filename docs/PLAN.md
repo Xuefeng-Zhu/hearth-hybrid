@@ -106,7 +106,7 @@ Local commits only. No push, deploy, Sprite creation, Firebase project creation,
 - [ ] Frank: devices list, Firebase project choice, repo created
   - 2026-11-27 16:37: latest Xcode; NO Pixel (Android on-device can't be demoed unless a Galaxy S26-class device appears) -> proposed order Chrome, iOS, then Android last. Firebase on his own Google account OK'd; which account pending. React Native rejected (no on-device path).
 - [x] shared spec + server (2026-11-27 16:51, 22 router vectors, 6 tests OK, no model imports)
-- [ ] web
+- [x] web (2026-11-27 17:00, 35 tests OK, vite build OK; needs Firebase config + Chrome on-device test by Frank)
 - [ ] android
 - [ ] ios
 - [ ] deploy Sprite, demo, submission
