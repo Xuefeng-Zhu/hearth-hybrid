@@ -1,0 +1,210 @@
+/**
+ * Sprite backend HTTP client per shared/api.openapi.yaml.
+ * Base URL comes from VITE_SPRITE_URL (defaults to http://localhost:8080).
+ *
+ * Private memory notes are strictly rejected from ever leaving the device.
+ */
+
+import { getAppCheckToken } from './firebase.js';
+
+const DEVICE_STORAGE_KEY = 'hearth_hybrid_sprite_device_v1';
+
+export class SpriteClient {
+  constructor(baseUrl) {
+    this.baseUrl = (
+      baseUrl ||
+      import.meta.env?.VITE_SPRITE_URL ||
+      'http://localhost:8080'
+    ).replace(/\/+$/, '');
+    this._credentials = this._loadCredentials();
+    this._registerPromise = null;
+  }
+
+  _loadCredentials() {
+    try {
+      const raw = globalThis.localStorage?.getItem(DEVICE_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed?.device_id && parsed?.token) return parsed;
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  }
+
+  _saveCredentials(creds) {
+    this._credentials = creds;
+    try {
+      globalThis.localStorage?.setItem(DEVICE_STORAGE_KEY, JSON.stringify(creds));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  get deviceId() {
+    return this._credentials?.device_id ?? null;
+  }
+
+  async _headers({ authenticated = true } = {}) {
+    const headers = {
+      'Content-Type': 'application/json',
+    };
+    if (authenticated && this._credentials?.token) {
+      headers.Authorization = `Bearer ${this._credentials.token}`;
+    }
+    const appCheckToken = await getAppCheckToken();
+    if (appCheckToken) {
+      headers['X-Firebase-AppCheck'] = appCheckToken;
+    }
+    return headers;
+  }
+
+  async _request(path, { method = 'GET', body, authenticated = true } = {}) {
+    if (authenticated && !this._credentials?.token) {
+      await this.registerDevice();
+    }
+    const headers = await this._headers({ authenticated });
+    const res = await fetch(`${this.baseUrl}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+
+    if (res.status === 401 && authenticated) {
+      // Device token may have been reset on Sprite; re-register once.
+      this._credentials = null;
+      await this.registerDevice();
+      const retryHeaders = await this._headers({ authenticated: true });
+      const retry = await fetch(`${this.baseUrl}${path}`, {
+        method,
+        headers: retryHeaders,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+      if (!retry.ok) {
+        const errText = await retry.text().catch(() => '');
+        throw new Error(`Sprite ${method} ${path} failed (${retry.status}): ${errText}`);
+      }
+      return retry.json();
+    }
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`Sprite ${method} ${path} failed (${res.status}): ${errText}`);
+    }
+    return res.json();
+  }
+
+  /** GET /healthz */
+  async healthz() {
+    return this._request('/healthz', { authenticated: false });
+  }
+
+  /** POST /v1/devices */
+  async registerDevice({ label = 'Chrome Web', push_token = null } = {}) {
+    if (this._registerPromise) return this._registerPromise;
+    this._registerPromise = (async () => {
+      try {
+        const data = await this._request('/v1/devices', {
+          method: 'POST',
+          authenticated: false,
+          body: {
+            platform: 'web',
+            label,
+            push_token,
+          },
+        });
+        this._saveCredentials({
+          device_id: data.device_id,
+          token: data.token,
+          platform: data.platform,
+          created_at: data.created_at,
+        });
+        return data;
+      } finally {
+        this._registerPromise = null;
+      }
+    })();
+    return this._registerPromise;
+  }
+
+  /** GET /v1/memory */
+  async listMemory() {
+    const data = await this._request('/v1/memory');
+    return data.notes ?? [];
+  }
+
+  /** PUT /v1/memory (strictly non-private notes only) */
+  async putMemory({ key, value, tags = [], private: isPrivate = false }) {
+    if (isPrivate) {
+      throw new Error('Private memory notes must never be sent to the Sprite backend.');
+    }
+    return this._request('/v1/memory', {
+      method: 'PUT',
+      body: {
+        key,
+        value,
+        tags,
+        private: false,
+      },
+    });
+  }
+
+  /** GET /v1/reminders */
+  async listReminders(status) {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    const data = await this._request(`/v1/reminders${qs}`);
+    return data.reminders ?? [];
+  }
+
+  /** POST /v1/reminders */
+  async createReminder({ title, body = '', due_at, device_id }) {
+    const payload = { title, body, due_at };
+    if (device_id) payload.device_id = device_id;
+    return this._request('/v1/reminders', {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  /** GET /v1/timeline */
+  async listTimeline(limit = 50) {
+    const data = await this._request(`/v1/timeline?limit=${encodeURIComponent(limit)}`);
+    return data.events ?? [];
+  }
+
+  /** POST /v1/timeline/{id}/undo */
+  async undoCheckpoint(id) {
+    return this._request(`/v1/timeline/${encodeURIComponent(id)}/undo`, {
+      method: 'POST',
+    });
+  }
+
+  /** POST /v1/route-log */
+  async postRouteLog({
+    platform = 'web',
+    intended_route,
+    actual_side,
+    tokens_local = 0,
+    tokens_cloud = 0,
+    latency_ms = 0,
+  }) {
+    return this._request('/v1/route-log', {
+      method: 'POST',
+      body: {
+        platform,
+        intended_route,
+        actual_side,
+        tokens_local,
+        tokens_cloud,
+        latency_ms,
+      },
+    });
+  }
+
+  /** GET /v1/route-log */
+  async getRouteLog() {
+    return this._request('/v1/route-log');
+  }
+}
+
+export const spriteApi = new SpriteClient();
