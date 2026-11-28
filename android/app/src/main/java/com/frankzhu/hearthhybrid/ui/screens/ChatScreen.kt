@@ -1,5 +1,7 @@
 package com.frankzhu.hearthhybrid.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,29 +18,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,12 +43,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -65,9 +58,15 @@ import com.frankzhu.hearthhybrid.ui.ChatMessage
 import com.frankzhu.hearthhybrid.ui.HearthUiState
 import com.frankzhu.hearthhybrid.ui.components.EmberMascot
 import com.frankzhu.hearthhybrid.ui.components.EmberPose
+import com.frankzhu.hearthhybrid.ui.components.HearthIcons
 import com.frankzhu.hearthhybrid.ui.components.MarkdownText
 import com.frankzhu.hearthhybrid.ui.components.RouteBadgePill
 import com.frankzhu.hearthhybrid.ui.theme.HearthTheme
+import kotlinx.coroutines.delay
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private data class SamplePrompt(
     val label: String,
@@ -79,22 +78,22 @@ private val SAMPLE_PROMPTS = listOf(
     SamplePrompt(
         label = "Private note → On device",
         prompt = "Note our alarm code is 4829 and Mia's pediatrician is Dr. Sarah Lin.",
-        icon = Icons.Rounded.Shield,
+        icon = HearthIcons.Shield,
     ),
     SamplePrompt(
-        label = "Health budget → Redacted→Cloud",
+        label = "Health budget → Redacted",
         prompt = "Plan a budget for Dr. Sarah Lin's visit at 1205 Oak Ave (415-555-0123) costing \$320 for asthma therapy.",
-        icon = Icons.Rounded.AutoAwesome,
+        icon = HearthIcons.Sparkle,
     ),
     SamplePrompt(
         label = "Meal plan → Cloud",
         prompt = "Give me a 5-day vegetarian dinner plan with quick prep times.",
-        icon = Icons.Rounded.Cloud,
+        icon = HearthIcons.Book,
     ),
     SamplePrompt(
         label = "Simple chore → Hybrid",
         prompt = "Remind me to pack soccer cleats tonight.",
-        icon = Icons.Rounded.Notifications,
+        icon = HearthIcons.Bell,
     ),
 )
 
@@ -104,16 +103,44 @@ fun ChatScreen(
     onSendMessage: (String) -> Unit,
     onToggleKeepOnDevice: (Boolean) -> Unit,
     onOpenWhySheet: (ChatMessage) -> Unit,
+    pendingDraft: String? = null,
+    onConsumePendingDraft: () -> Unit = {},
 ) {
     val colors = HearthTheme.colors
+    val context = LocalContext.current
     var draft by rememberSaveable { mutableStateOf("") }
     var isComposerFocused by remember { mutableStateOf(false) }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var transientHint by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
 
-    // Show the Hearth empty welcome state until a real user turn or assistant reply exists,
+    LaunchedEffect(pendingDraft) {
+        if (!pendingDraft.isNullOrBlank()) {
+            draft = pendingDraft
+            onConsumePendingDraft()
+        }
+    }
+
+    LaunchedEffect(transientHint) {
+        if (transientHint != null) {
+            delay(2200L)
+            transientHint = null
+        }
+    }
+
+    // Show Hearth's empty welcome state until a real user turn or assistant reply exists,
     // without modifying HearthViewModel's initial state.
     val conversationMessages = remember(state.messages) {
         state.messages.filter { it.isUser || it.result != null || it.error != null }
+    }
+    val visibleMessages = remember(conversationMessages, showSearch, searchQuery) {
+        val q = searchQuery.trim()
+        if (!showSearch || q.isEmpty()) {
+            conversationMessages
+        } else {
+            conversationMessages.filter { it.text.contains(q, ignoreCase = true) }
+        }
     }
     val hasConversation = conversationMessages.isNotEmpty() || state.isSending
 
@@ -124,9 +151,11 @@ fun ChatScreen(
     }
 
     LaunchedEffect(conversationMessages.size, state.isSending) {
-        val total = conversationMessages.size + if (state.isSending) 1 else 0
-        if (total > 0) {
-            listState.animateScrollToItem(total - 1)
+        if (!showSearch || searchQuery.isBlank()) {
+            val total = visibleMessages.size + if (state.isSending) 1 else 0
+            if (total > 0) {
+                listState.animateScrollToItem(total - 1)
+            }
         }
     }
 
@@ -136,7 +165,7 @@ fun ChatScreen(
             .background(colors.canvas)
             .imePadding(),
     ) {
-        // Chat thread header with Ember mascot ("Ember · Ready · Private household helper")
+        // Thread header matching Hearth mobile-stop.png ("Main" + "Listening"/"Thinking" + right search button)
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
@@ -147,43 +176,134 @@ fun ChatScreen(
             ) {
                 EmberMascot(
                     pose = headerPose,
-                    modifier = Modifier.size(44.dp),
+                    modifier = Modifier.size(40.dp),
+                    showGlow = true,
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Ember",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "Main",
+                        fontSize = 16.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.Bold,
                         color = colors.text,
                     )
                     Text(
-                        text = if (state.isSending) {
-                            "Thinking · Private household helper"
-                        } else {
-                            "Ready · Private household helper"
-                        },
+                        text = if (state.isSending) "Thinking" else "Listening",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Normal,
                         color = colors.avatarCaption,
                     )
                 }
-                if (state.isSending) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .background(colors.activityDot, CircleShape),
-                        )
-                        Text(
-                            text = "Thinking",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.accent,
+
+                // Hearth .chat-search-icon rounded square button on the right
+                Surface(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            showSearch = !showSearch
+                            if (!showSearch) searchQuery = ""
+                        },
+                    color = if (showSearch) colors.accentLight else colors.paper,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = when {
+                            showSearch -> colors.focus
+                            colors.isDark -> colors.controlBorder
+                            else -> colors.fieldEdge
+                        },
+                    ),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = HearthIcons.Search,
+                            contentDescription = "Search messages",
+                            tint = if (showSearch) colors.accent else colors.text,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
             }
+
+            if (showSearch) {
+                Surface(
+                    color = colors.paper,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            color = colors.fieldSurface,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, colors.fieldEdge),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = HearthIcons.Search,
+                                    contentDescription = null,
+                                    tint = colors.muted,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            text = "Find in Main…",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.muted,
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.text),
+                                        cursorBrush = SolidColor(colors.accent),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
+                        if (searchQuery.isNotBlank()) {
+                            Text(
+                                text = "${visibleMessages.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.muted,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    showSearch = false
+                                    searchQuery = ""
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = HearthIcons.Close,
+                                contentDescription = "Close search",
+                                tint = colors.muted,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 thickness = 1.dp,
@@ -212,9 +332,9 @@ fun ChatScreen(
                 ) {
                     EmberMascot(
                         pose = EmberPose.IDLE,
-                        modifier = Modifier.size(108.dp),
+                        modifier = Modifier.size(84.dp),
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = "What’s on your mind?",
                         style = MaterialTheme.typography.displaySmall,
@@ -223,11 +343,11 @@ fun ChatScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Private notes stay on your device, and complex private requests are redacted locally before reaching cloud Gemini.",
+                        text = "Make a plan, recall a household detail, or jot down a private note that stays on this device.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.muted,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.widthIn(max = 360.dp),
+                        modifier = Modifier.widthIn(max = 340.dp),
                     )
                 }
             }
@@ -237,13 +357,36 @@ fun ChatScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                items(conversationMessages, key = { it.id }) { msg ->
+                itemsIndexed(visibleMessages, key = { _, msg -> msg.id }) { index, msg ->
+                    val precedingUserPrompt = remember(visibleMessages, index, conversationMessages) {
+                        if (msg.isUser) {
+                            null
+                        } else {
+                            val fullIdx = conversationMessages.indexOfFirst { it.id == msg.id }
+                            if (fullIdx > 0) {
+                                conversationMessages.subList(0, fullIdx).lastOrNull { it.isUser }?.text
+                            } else {
+                                null
+                            }
+                        }
+                    }
+
                     ChatBubble(
                         message = msg,
+                        isSending = state.isSending,
                         onWhyClick = { onOpenWhySheet(msg) },
+                        onCopyClick = {
+                            val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("Hearth reply", msg.text))
+                        },
+                        onRetryClick = if (precedingUserPrompt != null) {
+                            { onSendMessage(precedingUserPrompt) }
+                        } else {
+                            null
+                        },
                     )
                 }
 
@@ -256,16 +399,16 @@ fun ChatScreen(
                         ) {
                             EmberMascot(
                                 pose = EmberPose.THINKING,
-                                modifier = Modifier.size(34.dp),
-                                showGlow = false,
+                                modifier = Modifier.size(30.dp),
+                                showGlow = true,
                             )
                             Surface(
                                 color = colors.paper,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 border = BorderStroke(1.dp, colors.border),
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
@@ -275,7 +418,7 @@ fun ChatScreen(
                                         color = colors.accent,
                                     )
                                     Text(
-                                        text = "Ember is routing and thinking…",
+                                        text = "Thinking…",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = colors.muted,
                                     )
@@ -287,14 +430,43 @@ fun ChatScreen(
             }
         }
 
-        // Suggestion chips with icons (matching web .prompts / .sample-chip)
+        if (transientHint != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    color = colors.accentLight,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, colors.border),
+                ) {
+                    Text(
+                        text = transientHint.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.noticeText,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
+        }
+
+        // Compact horizontally scrollable chip row above composer:
+        // "Keep on device" switch chip + suggestion chips
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            KeepOnDeviceChip(
+                checked = state.keepOnDevice,
+                onToggle = { onToggleKeepOnDevice(!state.keepOnDevice) },
+            )
+
             SAMPLE_PROMPTS.forEach { sample ->
                 Surface(
                     modifier = Modifier.clickable(enabled = !state.isSending) {
@@ -302,10 +474,13 @@ fun ChatScreen(
                     },
                     color = colors.paper,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, if (colors.isDark) colors.controlBorder else colors.border),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (colors.isDark) colors.controlBorder else colors.border,
+                    ),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -313,7 +488,7 @@ fun ChatScreen(
                             imageVector = sample.icon,
                             contentDescription = null,
                             tint = colors.accent,
-                            modifier = Modifier.size(15.dp),
+                            modifier = Modifier.size(14.dp),
                         )
                         Text(
                             text = sample.label,
@@ -326,7 +501,7 @@ fun ChatScreen(
             }
         }
 
-        // Centered rounded composer card (matching web .composer)
+        // Hearth composer card (matching mobile-stop.png: attach + multiline field + mic + plum send)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -334,12 +509,6 @@ fun ChatScreen(
                 .padding(top = 2.dp, bottom = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val routePreviewLabel = when {
-                state.keepOnDevice -> "Forcing on-device"
-                !state.isOnline -> "Offline — local fallback"
-                else -> "Smart routing active"
-            }
-
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -348,112 +517,133 @@ fun ChatScreen(
                 shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(
                     width = 1.dp,
-                    color = if (isComposerFocused) colors.composerFocus else colors.fieldEdge,
+                    color = when {
+                        isComposerFocused -> colors.composerFocus
+                        colors.isDark -> colors.controlBorder
+                        else -> colors.fieldEdge
+                    },
                 ),
                 shadowElevation = 2.dp,
             ) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    // Composer controls row: Keep on device switch + Smart routing active label
-                    Row(
+                    // Disabled attach placeholder matching Hearth's paperclip button
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Switch(
-                                checked = state.keepOnDevice,
-                                onCheckedChange = onToggleKeepOnDevice,
-                                modifier = Modifier.scale(0.8f),
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = colors.onSolid,
-                                    checkedTrackColor = colors.accentFill,
-                                    checkedBorderColor = colors.accentFill,
-                                    uncheckedThumbColor = colors.onSolid,
-                                    uncheckedTrackColor = colors.controlBorder,
-                                    uncheckedBorderColor = colors.controlBorder,
-                                ),
-                            )
-                            Text(
-                                text = "Keep on device",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (state.keepOnDevice) colors.accent else colors.secondaryText,
-                            )
-                        }
-                        Text(
-                            text = routePreviewLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.muted,
+                        Icon(
+                            imageVector = HearthIcons.Paperclip,
+                            contentDescription = "Attach files (unavailable)",
+                            tint = colors.muted.copy(alpha = 0.65f),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
 
-                    HorizontalDivider(thickness = 1.dp, color = colors.border)
-
-                    // Input field + plum filled send button
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    // Multiline message input
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.CenterStart,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 6.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            if (draft.isEmpty()) {
-                                Text(
-                                    text = "Message Ember…",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = colors.muted,
-                                )
-                            }
-                            BasicTextField(
-                                value = draft,
-                                onValueChange = { draft = it },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .onFocusChanged { isComposerFocused = it.isFocused },
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text),
-                                cursorBrush = SolidColor(colors.accent),
-                                maxLines = 4,
+                        if (draft.isEmpty()) {
+                            Text(
+                                text = if (state.keepOnDevice) {
+                                    "Message Hearth (on device)…"
+                                } else {
+                                    "Message Hearth…"
+                                },
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 16.sp,
+                                    lineHeight = 22.sp,
+                                ),
+                                color = colors.muted,
                             )
                         }
+                        BasicTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { isComposerFocused = it.isFocused },
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 16.sp,
+                                lineHeight = 22.sp,
+                                color = colors.text,
+                            ),
+                            cursorBrush = SolidColor(colors.accent),
+                            minLines = 1,
+                            maxLines = 5,
+                        )
+                    }
 
-                        val canSend = draft.isNotBlank() && !state.isSending
-                        IconButton(
-                            onClick = {
+                    // Mic placeholder button matching Hearth's #mic control
+                    Surface(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                transientHint = "Voice input placeholder — type a message to chat with Ember."
+                            },
+                        color = colors.micBg,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (colors.isDark) {
+                                colors.controlBorder.copy(alpha = 0.78f)
+                            } else {
+                                colors.secondaryButtonBorder
+                            },
+                        ),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = HearthIcons.Mic,
+                                contentDescription = "Voice input",
+                                tint = colors.accent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+
+                    // Plum upward-arrow send button matching Hearth's #send control
+                    val canSend = draft.isNotBlank() && !state.isSending
+                    Surface(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = canSend) {
                                 val toSend = draft.trim()
                                 if (toSend.isNotEmpty()) {
                                     draft = ""
                                     onSendMessage(toSend)
                                 }
                             },
-                            enabled = canSend,
-                            colors = IconButtonDefaults.iconButtonColors(
-                                containerColor = colors.accentFill,
-                                contentColor = colors.onSolid,
-                                disabledContainerColor = colors.accentFill.copy(alpha = 0.4f),
-                                disabledContentColor = colors.onSolid.copy(alpha = 0.75f),
-                            ),
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(8.dp)),
-                        ) {
+                        color = if (canSend) colors.accentFill else colors.accentFill.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = if (colors.isDark) {
+                            BorderStroke(
+                                width = 1.dp,
+                                color = colors.controlBorder.copy(alpha = if (canSend) 0.85f else 0.45f),
+                            )
+                        } else {
+                            null
+                        },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                imageVector = HearthIcons.SendUp,
                                 contentDescription = "Send message",
-                                modifier = Modifier.size(19.dp),
+                                tint = colors.onSolid.copy(alpha = if (canSend) 1f else 0.75f),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -464,42 +654,116 @@ fun ChatScreen(
 }
 
 @Composable
+private fun KeepOnDeviceChip(
+    checked: Boolean,
+    onToggle: () -> Unit,
+) {
+    val colors = HearthTheme.colors
+    Surface(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onToggle),
+        color = if (checked) colors.accentLight else colors.paper,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = when {
+                checked -> colors.focus
+                colors.isDark -> colors.controlBorder
+                else -> colors.border
+            },
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            // Compact mini switch track + thumb
+            Box(
+                modifier = Modifier
+                    .width(26.dp)
+                    .height(15.dp)
+                    .background(
+                        color = if (checked) colors.accentFill else colors.controlBorder.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(999.dp),
+                    )
+                    .padding(horizontal = 2.dp),
+                contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(11.dp)
+                        .background(color = colors.onSolid, shape = CircleShape),
+                )
+            }
+            Text(
+                text = "Keep on device",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (checked) colors.selectionText else colors.secondaryText,
+            )
+        }
+    }
+}
+
+@Composable
 private fun ChatBubble(
     message: ChatMessage,
+    isSending: Boolean,
     onWhyClick: () -> Unit,
+    onCopyClick: () -> Unit,
+    onRetryClick: (() -> Unit)?,
 ) {
     val colors = HearthTheme.colors
 
+    // User bubble: plum (accentLight / dark plum), right-aligned, no label
     if (message.isUser) {
         Box(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.CenterEnd,
         ) {
             Surface(
-                modifier = Modifier.widthIn(max = 300.dp),
+                modifier = Modifier.widthIn(max = 310.dp),
                 color = colors.accentLight,
                 shape = RoundedCornerShape(
-                    topStart = 14.dp,
-                    topEnd = 14.dp,
-                    bottomStart = 14.dp,
+                    topStart = 16.dp,
+                    topEnd = 16.dp,
+                    bottomStart = 16.dp,
                     bottomEnd = 4.dp,
                 ),
             ) {
                 Text(
                     text = message.text,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 16.sp,
+                        lineHeight = 23.sp,
+                    ),
                     color = colors.text,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp),
                 )
             }
         }
         return
     }
 
+    // Assistant reply: mascot on the left + paper card with 1dp border +
+    // subtle route badge/Why?/latency row + action icons (copy, retry, thumbs up/down) & time on right
     val isError = message.error != null
     val cardColor = if (isError) colors.dangerBg else colors.paper
     val cardBorder = if (isError) colors.dangerBorder else colors.border
     val bodyColor = if (isError) colors.dangerFg else colors.text
+
+    var copiedRecently by remember { mutableStateOf(false) }
+    var vote by rememberSaveable(message.id) { mutableStateOf<String?>(null) }
+    val timeLabel = remember(message.createdAtMillis) { formatChatTimestamp(message.createdAtMillis) }
+
+    LaunchedEffect(copiedRecently) {
+        if (copiedRecently) {
+            delay(1600L)
+            copiedRecently = false
+        }
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -508,72 +772,165 @@ private fun ChatBubble(
     ) {
         EmberMascot(
             pose = if (isError) EmberPose.CONCERNED else EmberPose.IDLE,
-            modifier = Modifier.size(34.dp),
-            showGlow = false,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(30.dp),
+            showGlow = true,
         )
 
-        Surface(
+        Column(
             modifier = Modifier.weight(1f),
-            color = cardColor,
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, cardBorder),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = cardColor,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, cardBorder),
             ) {
-                // Message meta row (matching web .msg__meta)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "Ember",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isError) colors.dangerFg else colors.text,
-                    )
-
-                    val result = message.result
-                    if (result != null) {
-                        RouteBadgePill(
-                            badge = result.badge,
-                            actualSide = result.actualSide,
-                            onClick = onWhyClick,
-                        )
+                Box(modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp)) {
+                    if (isError) {
                         Text(
-                            text = "Why?",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.muted,
-                            textDecoration = TextDecoration.Underline,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .clickable(onClick = onWhyClick)
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            text = message.text,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 16.sp,
+                                lineHeight = 23.sp,
+                            ),
+                            color = bodyColor,
                         )
-                        Text(
-                            text = "${result.latencyMs}ms",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.muted,
+                    } else {
+                        MarkdownText(
+                            text = message.text,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 16.sp,
+                                lineHeight = 24.sp,
+                            ),
+                            color = bodyColor,
                         )
                     }
                 }
+            }
 
-                if (isError) {
-                    Text(
-                        text = message.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = bodyColor,
+            // Subtle small route badge + "Why?" + latency row above the actions
+            val result = message.result
+            if (result != null) {
+                Row(
+                    modifier = Modifier.padding(start = 2.dp, top = 1.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    RouteBadgePill(
+                        badge = result.badge,
+                        actualSide = result.actualSide,
+                        compact = true,
+                        onClick = onWhyClick,
                     )
-                } else {
-                    MarkdownText(
-                        text = message.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = bodyColor,
+                    Text(
+                        text = "Why?",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.accent,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable(onClick = onWhyClick)
+                            .padding(horizontal = 3.dp, vertical = 1.dp),
+                    )
+                    Text(
+                        text = "· ${result.latencyMs}ms",
+                        fontSize = 11.sp,
+                        color = colors.muted,
                     )
                 }
             }
+
+            // Message toolbar matching mobile-stop.png: copy, retry, thumbs up, thumbs down + time on right
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    MessageToolbarIconButton(
+                        icon = if (copiedRecently) HearthIcons.Check else HearthIcons.Copy,
+                        contentDescription = "Copy reply",
+                        active = copiedRecently,
+                        onClick = {
+                            onCopyClick()
+                            copiedRecently = true
+                        },
+                    )
+                    MessageToolbarIconButton(
+                        icon = HearthIcons.Retry,
+                        contentDescription = "Retry prompt",
+                        enabled = onRetryClick != null && !isSending,
+                        onClick = { onRetryClick?.invoke() },
+                    )
+                    MessageToolbarIconButton(
+                        icon = HearthIcons.ThumbsUp,
+                        contentDescription = "Helpful",
+                        active = vote == "up",
+                        onClick = { vote = if (vote == "up") null else "up" },
+                    )
+                    MessageToolbarIconButton(
+                        icon = HearthIcons.ThumbsDown,
+                        contentDescription = "Unhelpful",
+                        active = vote == "down",
+                        onClick = { vote = if (vote == "down") null else "down" },
+                    )
+                }
+
+                Text(
+                    text = timeLabel,
+                    fontSize = 11.5.sp,
+                    color = colors.muted,
+                    modifier = Modifier.padding(end = 2.dp),
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun MessageToolbarIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    active: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val colors = HearthTheme.colors
+    val tint = when {
+        !enabled -> colors.muted.copy(alpha = 0.4f)
+        active -> colors.accent
+        else -> colors.muted
+    }
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (active) colors.accentLight else Color.Transparent)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(17.dp),
+        )
+    }
+}
+
+private fun formatChatTimestamp(epochMillis: Long): String {
+    return try {
+        Instant.ofEpochMilli(epochMillis)
+            .atZone(ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault()))
+    } catch (_: Throwable) {
+        ""
     }
 }

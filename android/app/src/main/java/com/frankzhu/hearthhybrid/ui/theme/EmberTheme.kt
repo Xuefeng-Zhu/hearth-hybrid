@@ -50,6 +50,7 @@ data class HearthPalette(
     val activityDot: Color,
     val navHover: Color,
     val navActive: Color,
+    val micBg: Color,
 
     val border: Color,
     val controlBorder: Color,
@@ -120,6 +121,7 @@ val LightHearthPalette = HearthPalette(
     activityDot = Color(0xFF90609E),
     navHover = Color(0xFFEFE6EE),
     navActive = Color(0xFFEADEEB),
+    micBg = Color(0xFFF3EBF2),
 
     border = Color(0xFFE8E1E7),
     controlBorder = Color(0xFFDFD2DE),
@@ -190,6 +192,7 @@ val DarkHearthPalette = HearthPalette(
     activityDot = Color(0xFFE0B7EC),
     navHover = Color(0xFF402C49),
     navActive = Color(0xFF402C49),
+    micBg = Color(0xFF402C49),
 
     border = Color(0xFF493B4E),
     controlBorder = Color(0xFFA292AA),

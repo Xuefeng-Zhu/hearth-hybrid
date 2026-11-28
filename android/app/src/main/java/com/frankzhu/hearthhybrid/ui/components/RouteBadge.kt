@@ -54,6 +54,7 @@ fun RouteBadgePill(
     badge: String,
     actualSide: ActualSide?,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val style = resolveBadgeStyle(badge, actualSide, HearthTheme.colors)
@@ -64,20 +65,24 @@ fun RouteBadgePill(
         border = BorderStroke(1.dp, style.border),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 7.dp else 9.dp,
+                vertical = if (compact) 2.dp else 3.dp,
+            ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 5.dp),
         ) {
             Icon(
                 imageVector = style.icon,
                 contentDescription = null,
                 tint = style.fg,
-                modifier = Modifier.size(12.dp),
+                modifier = Modifier.size(if (compact) 11.dp else 12.dp),
             )
             Text(
                 text = badge,
                 color = style.fg,
                 style = MaterialTheme.typography.labelSmall,
+                fontSize = if (compact) 10.5.sp else 11.sp,
                 fontWeight = FontWeight.SemiBold,
             )
         }
@@ -132,19 +137,20 @@ fun NetworkStatusChip(
         border = BorderStroke(1.dp, border),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(7.dp)
+                    .size(6.dp)
                     .background(color = fg, shape = CircleShape),
             )
             Text(
                 text = label,
                 color = fg,
                 style = MaterialTheme.typography.labelSmall,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
@@ -195,9 +201,9 @@ fun OnDeviceStatusChip(
     val label = when (status) {
         OnDeviceStatus.AVAILABLE -> "Nano ready"
         OnDeviceStatus.DOWNLOADABLE -> "Nano"
-        OnDeviceStatus.DOWNLOADING -> downloadProgressLabel ?: "Downloading…"
-        OnDeviceStatus.UNAVAILABLE -> "Nano unavailable"
-        OnDeviceStatus.UNKNOWN -> "Checking Nano…"
+        OnDeviceStatus.DOWNLOADING -> downloadProgressLabel ?: "Nano…"
+        OnDeviceStatus.UNAVAILABLE -> "Nano off"
+        OnDeviceStatus.UNKNOWN -> "Nano…"
     }
 
     Surface(
@@ -207,20 +213,20 @@ fun OnDeviceStatusChip(
         border = BorderStroke(1.dp, border),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (status == OnDeviceStatus.DOWNLOADING) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(11.dp),
-                    strokeWidth = 1.8.dp,
+                    modifier = Modifier.size(10.dp),
+                    strokeWidth = 1.6.dp,
                     color = fg,
                 )
             } else {
                 Box(
                     modifier = Modifier
-                        .size(7.dp)
+                        .size(6.dp)
                         .background(color = fg, shape = CircleShape),
                 )
             }
@@ -229,6 +235,7 @@ fun OnDeviceStatusChip(
                 text = label,
                 color = fg,
                 style = MaterialTheme.typography.labelSmall,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
@@ -237,8 +244,8 @@ fun OnDeviceStatusChip(
                 Spacer(modifier = Modifier.width(2.dp))
                 Button(
                     onClick = onDownloadClick,
-                    modifier = Modifier.height(22.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(20.dp),
+                    contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.accentFill,
                         contentColor = colors.onSolid,
@@ -248,11 +255,11 @@ fun OnDeviceStatusChip(
                     Icon(
                         imageVector = Icons.Rounded.Download,
                         contentDescription = null,
-                        modifier = Modifier.size(12.dp),
+                        modifier = Modifier.size(11.dp),
                     )
-                    Spacer(modifier = Modifier.width(3.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
                     Text(
-                        text = "Download",
+                        text = "Get",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                     )

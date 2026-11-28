@@ -7,6 +7,7 @@ import com.frankzhu.hearthhybrid.HearthApp
 import com.frankzhu.hearthhybrid.ai.OnDeviceDownloadEvent
 import com.frankzhu.hearthhybrid.ai.OnDeviceStatus
 import com.frankzhu.hearthhybrid.assistant.AssistantResult
+import com.frankzhu.hearthhybrid.core.ActualSide
 import com.frankzhu.hearthhybrid.data.MemoryNote
 import com.frankzhu.hearthhybrid.data.Reminder
 import com.frankzhu.hearthhybrid.data.RouteLogStats
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.util.UUID
+import kotlin.math.roundToInt
 
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
@@ -26,6 +28,18 @@ data class ChatMessage(
     val text: String,
     val result: AssistantResult? = null,
     val error: String? = null,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+data class DerivedRoutingSummary(
+    val useRemote: Boolean,
+    val totalRequests: Int,
+    val onDeviceCount: Int,
+    val cloudDirectCount: Int,
+    val cloudTotalCount: Int,
+    val redactedCount: Int,
+    val tokensLocal: Int,
+    val avgLatencyMs: Int,
 )
 
 data class ReminderPrepState(
@@ -60,6 +74,52 @@ data class HearthUiState(
 ) {
     val allContextNotes: List<MemoryNote>
         get() = privateNotes + syncedNotes
+
+    val derivedRouting: DerivedRoutingSummary
+        get() {
+            val useRemote = routeStats.totalRequests > 0
+            val totalRequests = if (useRemote) routeStats.totalRequests else localSessionResults.size
+            val onDeviceCount = if (useRemote) {
+                (routeStats.byActualSide["on_device"] ?: 0) +
+                    (routeStats.byActualSide["offline_fallback"] ?: 0)
+            } else {
+                localSessionResults.count {
+                    it.actualSide == ActualSide.ON_DEVICE || it.actualSide == ActualSide.OFFLINE_FALLBACK
+                }
+            }
+            val cloudDirectCount = if (useRemote) {
+                routeStats.byActualSide["cloud"] ?: 0
+            } else {
+                localSessionResults.count { it.actualSide == ActualSide.CLOUD }
+            }
+            val redactedCount = if (useRemote) {
+                routeStats.byActualSide["redacted_cloud"] ?: 0
+            } else {
+                localSessionResults.count { it.actualSide == ActualSide.REDACTED_CLOUD }
+            }
+            val tokensLocal = if (useRemote) {
+                routeStats.tokensKeptLocal
+            } else {
+                localSessionResults.sumOf { it.tokensLocal }
+            }
+            val avgLatencyMs = if (useRemote) {
+                routeStats.avgLatencyMs.roundToInt()
+            } else if (localSessionResults.isNotEmpty()) {
+                localSessionResults.map { it.latencyMs }.average().roundToInt()
+            } else {
+                0
+            }
+            return DerivedRoutingSummary(
+                useRemote = useRemote,
+                totalRequests = totalRequests,
+                onDeviceCount = onDeviceCount,
+                cloudDirectCount = cloudDirectCount,
+                cloudTotalCount = cloudDirectCount + redactedCount,
+                redactedCount = redactedCount,
+                tokensLocal = tokensLocal,
+                avgLatencyMs = avgLatencyMs,
+            )
+        }
 }
 
 class HearthViewModel(

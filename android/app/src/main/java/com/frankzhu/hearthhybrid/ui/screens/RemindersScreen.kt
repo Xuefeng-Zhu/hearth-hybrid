@@ -2,7 +2,9 @@ package com.frankzhu.hearthhybrid.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,7 +19,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -25,6 +26,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -41,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -49,6 +52,7 @@ import com.frankzhu.hearthhybrid.ui.HearthUiState
 import com.frankzhu.hearthhybrid.ui.ReminderPrepState
 import com.frankzhu.hearthhybrid.ui.components.EmberMascot
 import com.frankzhu.hearthhybrid.ui.components.EmberPose
+import com.frankzhu.hearthhybrid.ui.components.HearthIcons
 import com.frankzhu.hearthhybrid.ui.components.RouteBadgePill
 import com.frankzhu.hearthhybrid.ui.theme.HearthTheme
 
@@ -67,10 +71,10 @@ fun RemindersScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.canvas),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
+        item(key = "reminders_intro") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "Reminders",
@@ -78,9 +82,9 @@ fun RemindersScreen(
                     color = colors.text,
                 )
                 Text(
-                    text = "Schedule upcoming household reminders synced through your Sprite backend. Tap Prep for an on-device checklist.",
+                    text = "Upcoming household reminders synced with Sprite. Tap Prep checklist to summarize steps on device.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = colors.muted,
+                    color = colors.secondaryText,
                 )
                 Row(
                     modifier = Modifier.padding(top = 4.dp),
@@ -90,7 +94,7 @@ fun RemindersScreen(
                     Button(
                         onClick = { showCreateDialog = true },
                         shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = colors.accentFill,
                             contentColor = colors.onSolid,
@@ -107,12 +111,12 @@ fun RemindersScreen(
                     OutlinedButton(
                         onClick = onRefresh,
                         shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = colors.accentLight,
-                            contentColor = colors.actionText,
+                            containerColor = colors.paper,
+                            contentColor = colors.accent,
                         ),
-                        border = BorderStroke(1.dp, colors.secondaryButtonBorder),
+                        border = BorderStroke(1.dp, colors.controlBorder),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
@@ -127,11 +131,11 @@ fun RemindersScreen(
         }
 
         if (state.spriteError != null) {
-            item {
+            item(key = "reminders_error") {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     color = colors.dangerBg,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, colors.dangerBorder),
                 ) {
                     Text(
@@ -145,10 +149,10 @@ fun RemindersScreen(
         }
 
         if (state.reminders.isEmpty()) {
-            item {
+            item(key = "reminders_empty") {
                 Surface(
                     color = colors.paper,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(1.dp, colors.border),
                 ) {
                     Column(
@@ -164,7 +168,7 @@ fun RemindersScreen(
                             showGlow = false,
                         )
                         Text(
-                            text = "No scheduled reminders yet. Tap Schedule reminder to add one on the Sprite backend.",
+                            text = "No scheduled reminders yet. Tap Schedule reminder to add one for your household.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.muted,
                             textAlign = TextAlign.Center,
@@ -206,74 +210,115 @@ private fun ReminderCard(
     onPrepClick: () -> Unit,
 ) {
     val colors = HearthTheme.colors
+    val isComplete = reminder.status.equals("sent", ignoreCase = true) ||
+        reminder.status.equals("complete", ignoreCase = true)
+    val stateBg = if (isComplete) colors.badgeDeviceBg else colors.badgePrivateBg
+    val stateFg = if (isComplete) colors.badgeDeviceFg else colors.badgePrivateFg
+
     Surface(
         color = colors.paper,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, colors.border),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        modifier = Modifier.size(34.dp),
+                        color = colors.accentLight,
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = HearthIcons.Bell,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = reminder.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.text,
+                        )
+                        Text(
+                            text = formatReminderTime(reminder.dueAt),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Normal,
+                            color = colors.muted,
+                        )
+                    }
+
+                    Surface(
+                        color = stateBg,
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Text(
+                            text = reminder.status,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = stateFg,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+
+                if (reminder.body.isNotBlank()) {
+                    Text(
+                        text = reminder.body,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.secondaryText,
+                    )
+                }
+            }
+
+            HorizontalDivider(thickness = 1.dp, color = colors.border)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 9.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = reminder.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.text,
-                    modifier = Modifier.weight(1f),
+                    text = "Runs strictly on device",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Normal,
+                    color = colors.muted,
                 )
-                Surface(
-                    color = colors.panelMuted,
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, colors.border),
+
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onPrepClick)
+                        .padding(horizontal = 4.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
+                    Icon(
+                        imageVector = HearthIcons.Sparkle,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(14.dp),
+                    )
                     Text(
-                        text = reminder.status,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.muted,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        text = "Prep checklist",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.accent,
                     )
                 }
-            }
-            if (reminder.body.isNotBlank()) {
-                Text(
-                    text = reminder.body,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.secondaryText,
-                )
-            }
-            Text(
-                text = "Due: ${reminder.dueAt}",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.muted,
-            )
-            OutlinedButton(
-                onClick = onPrepClick,
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = colors.accentLight,
-                    contentColor = colors.actionText,
-                ),
-                border = BorderStroke(1.dp, colors.secondaryButtonBorder),
-                shape = RoundedCornerShape(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = colors.accent,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Prep summary on device",
-                    color = colors.actionText,
-                    style = MaterialTheme.typography.labelMedium,
-                )
             }
         }
     }
@@ -308,6 +353,7 @@ private fun CreateReminderDialog(
         containerColor = colors.paper,
         titleContentColor = colors.text,
         textContentColor = colors.text,
+        shape = RoundedCornerShape(16.dp),
         title = {
             Text(
                 text = "New Reminder",
@@ -393,6 +439,7 @@ private fun ReminderPrepDialog(
         containerColor = colors.paper,
         titleContentColor = colors.text,
         textContentColor = colors.text,
+        shape = RoundedCornerShape(16.dp),
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
