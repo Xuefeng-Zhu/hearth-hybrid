@@ -6,10 +6,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,7 +25,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -36,13 +40,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.frankzhu.hearthhybrid.data.MemoryNote
 import com.frankzhu.hearthhybrid.ui.HearthUiState
+import com.frankzhu.hearthhybrid.ui.components.EmberMascot
+import com.frankzhu.hearthhybrid.ui.components.EmberPose
 import com.frankzhu.hearthhybrid.ui.components.PrivateNoteBadge
-import com.frankzhu.hearthhybrid.ui.theme.EmberColors
+import com.frankzhu.hearthhybrid.ui.theme.HearthTheme
 
 @Composable
 fun MemoryScreen(
@@ -51,110 +56,132 @@ fun MemoryScreen(
     onDeletePrivateNote: (String) -> Unit,
     onRefresh: () -> Unit,
 ) {
+    val colors = HearthTheme.colors
     var showAddDialog by remember { mutableStateOf(false) }
 
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(EmberColors.Background),
+            .background(colors.canvas),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Surface(
-            color = EmberColors.Surface,
-            border = BorderStroke(1.dp, EmberColors.Border),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text(text = "Household Memory", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        text = "Private notes stay encrypted on device; shared notes sync via Sprite",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = EmberColors.TextMuted,
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onRefresh) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Refresh",
-                            tint = EmberColors.TextMuted,
-                        )
-                    }
-                    IconButton(onClick = { showAddDialog = true }) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Memory",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = colors.text,
+                )
+                Text(
+                    text = "Keep household facts synced across devices, or mark sensitive notes private so they never leave this device.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.muted,
+                )
+                Row(
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Button(
+                        onClick = { showAddDialog = true },
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accentFill,
+                            contentColor = colors.onSolid,
+                        ),
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
-                            contentDescription = "Add note",
-                            tint = EmberColors.Ember,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
                         )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Save note", style = MaterialTheme.typography.labelLarge)
+                    }
+                    OutlinedButton(
+                        onClick = onRefresh,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = colors.accentLight,
+                            contentColor = colors.actionText,
+                        ),
+                        border = BorderStroke(1.dp, colors.secondaryButtonBorder),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Refresh", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
         }
 
         if (state.spriteError != null) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                color = EmberColors.ErrorBg,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, EmberColors.ErrorBorder),
-            ) {
-                Text(
-                    text = state.spriteError,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = EmberColors.ErrorFg,
-                    modifier = Modifier.padding(12.dp),
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colors.dangerBg,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, colors.dangerBorder),
+                ) {
+                    Text(
+                        text = state.spriteError,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.dangerFg,
+                        modifier = Modifier.padding(14.dp),
+                    )
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "Private · On Device Only (${state.privateNotes.size})",
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.badgePrivateFg,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        if (state.privateNotes.isEmpty()) {
+            item {
+                EmptyNoteHint(
+                    text = "No private notes yet. Tap Save note to store door codes, medical info, or private facts locally.",
+                    showMascot = state.syncedNotes.isEmpty(),
+                )
+            }
+        } else {
+            items(state.privateNotes, key = { "priv:${it.key}" }) { note ->
+                MemoryNoteCard(
+                    note = note,
+                    onDelete = { onDeletePrivateNote(note.key) },
                 )
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        item {
+            Text(
+                text = "Synced via Sprite (${state.syncedNotes.size})",
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.text,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        if (state.syncedNotes.isEmpty()) {
             item {
-                Text(
-                    text = "Private (On Device Only · ${state.privateNotes.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = EmberColors.BadgePrivateFg,
+                EmptyNoteHint(
+                    text = "No synced household notes yet. Shared notes (like Wi-Fi guest info or meal preferences) sync across Web, iOS, and Android.",
+                    showMascot = false,
                 )
             }
-            if (state.privateNotes.isEmpty()) {
-                item {
-                    EmptyNoteHint("No private notes yet. Tap + to store door codes, medical info, or private facts locally.")
-                }
-            } else {
-                items(state.privateNotes, key = { "priv:${it.key}" }) { note ->
-                    MemoryNoteCard(
-                        note = note,
-                        onDelete = { onDeletePrivateNote(note.key) },
-                    )
-                }
-            }
-
-            item {
-                Text(
-                    text = "Synced via Sprite (${state.syncedNotes.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = EmberColors.EmberDark,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
-            if (state.syncedNotes.isEmpty()) {
-                item {
-                    EmptyNoteHint("No synced household notes yet. Shared notes (like Wi-Fi guest info or meal preferences) sync across Web, iOS, and Android.")
-                }
-            } else {
-                items(state.syncedNotes, key = { "sync:${it.key}" }) { note ->
-                    MemoryNoteCard(note = note, onDelete = null)
-                }
+        } else {
+            items(state.syncedNotes, key = { "sync:${it.key}" }) { note ->
+                MemoryNoteCard(note = note, onDelete = null)
             }
         }
     }
@@ -175,16 +202,17 @@ private fun MemoryNoteCard(
     note: MemoryNote,
     onDelete: (() -> Unit)?,
 ) {
+    val colors = HearthTheme.colors
     Surface(
-        color = EmberColors.Surface,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, EmberColors.Border),
+        color = colors.paper,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, colors.border),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -194,6 +222,7 @@ private fun MemoryNoteCard(
                 Text(
                     text = note.key,
                     style = MaterialTheme.typography.titleMedium,
+                    color = colors.text,
                     modifier = Modifier.weight(1f),
                 )
                 if (note.isPrivate) {
@@ -207,7 +236,7 @@ private fun MemoryNoteCard(
                         Icon(
                             imageVector = Icons.Rounded.Delete,
                             contentDescription = "Delete private note",
-                            tint = EmberColors.TextMuted,
+                            tint = colors.muted,
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -215,13 +244,14 @@ private fun MemoryNoteCard(
             }
             Text(
                 text = note.value,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.secondaryText,
             )
             if (note.tags.isNotEmpty()) {
                 Text(
                     text = note.tags.joinToString(" · ") { "#$it" },
                     style = MaterialTheme.typography.labelSmall,
-                    color = EmberColors.TextMuted,
+                    color = colors.muted,
                 )
             }
         }
@@ -229,20 +259,38 @@ private fun MemoryNoteCard(
 }
 
 @Composable
-private fun EmptyNoteHint(text: String) {
+private fun EmptyNoteHint(
+    text: String,
+    showMascot: Boolean,
+) {
+    val colors = HearthTheme.colors
     Surface(
-        color = EmberColors.SurfaceWarm,
+        color = colors.paper,
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, EmberColors.Border),
+        border = BorderStroke(1.dp, colors.border),
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = EmberColors.TextMuted,
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-        )
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (showMascot) {
+                EmberMascot(
+                    pose = EmberPose.IDLE,
+                    modifier = Modifier.size(56.dp),
+                    showGlow = false,
+                )
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.muted,
+                textAlign = if (showMascot) TextAlign.Center else TextAlign.Start,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 
@@ -251,29 +299,56 @@ private fun AddMemoryDialog(
     onDismiss: () -> Unit,
     onConfirm: (key: String, value: String, tagsRaw: String, isPrivate: Boolean) -> Unit,
 ) {
+    val colors = HearthTheme.colors
     var key by remember { mutableStateOf("") }
     var value by remember { mutableStateOf("") }
     var tags by remember { mutableStateOf("") }
     var isPrivate by remember { mutableStateOf(true) }
 
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = colors.focus,
+        unfocusedBorderColor = colors.fieldEdge,
+        focusedLabelColor = colors.accent,
+        unfocusedLabelColor = colors.muted,
+        cursorColor = colors.accent,
+        focusedContainerColor = colors.fieldSurface,
+        unfocusedContainerColor = colors.fieldSurface,
+        focusedTextColor = colors.text,
+        unfocusedTextColor = colors.text,
+    )
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = EmberColors.Background,
-        title = { Text("New Household Note", fontWeight = FontWeight.Bold) },
+        containerColor = colors.paper,
+        titleContentColor = colors.text,
+        textContentColor = colors.text,
+        title = {
+            Text(
+                text = "New Household Note",
+                style = MaterialTheme.typography.headlineSmall,
+                color = colors.text,
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = key,
                     onValueChange = { key = it },
-                    label = { Text("Title / Key") },
+                    label = { Text("Key") },
+                    placeholder = { Text("e.g. wifi_guest", color = colors.muted) },
                     singleLine = true,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = value,
                     onValueChange = { value = it },
-                    label = { Text("Details") },
+                    label = { Text("Note") },
+                    placeholder = { Text("Household fact or note…", color = colors.muted) },
                     minLines = 2,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -281,6 +356,8 @@ private fun AddMemoryDialog(
                     onValueChange = { tags = it },
                     label = { Text("Tags (comma-separated)") },
                     singleLine = true,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(
@@ -289,19 +366,31 @@ private fun AddMemoryDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Private (on-device only)", style = MaterialTheme.typography.labelMedium)
                         Text(
-                            text = if (isPrivate) "Encrypted locally, never sent to Sprite" else "Synced across your household devices",
+                            text = "Private (device only)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.text,
+                        )
+                        Text(
+                            text = if (isPrivate) {
+                                "Encrypted locally, never sent to Sprite"
+                            } else {
+                                "Synced across your household devices"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = EmberColors.TextMuted,
+                            color = colors.muted,
                         )
                     }
                     Switch(
                         checked = isPrivate,
                         onCheckedChange = { isPrivate = it },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = EmberColors.BadgePrivateFg,
+                            checkedThumbColor = colors.onSolid,
+                            checkedTrackColor = colors.accentFill,
+                            checkedBorderColor = colors.accentFill,
+                            uncheckedThumbColor = colors.onSolid,
+                            uncheckedTrackColor = colors.controlBorder,
+                            uncheckedBorderColor = colors.controlBorder,
                         ),
                     )
                 }
@@ -311,14 +400,18 @@ private fun AddMemoryDialog(
             Button(
                 onClick = { onConfirm(key, value, tags, isPrivate) },
                 enabled = key.isNotBlank() && value.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = EmberColors.Ember),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accentFill,
+                    contentColor = colors.onSolid,
+                ),
             ) {
-                Text("Save")
+                Text("Save note")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = EmberColors.TextMuted)
+                Text("Cancel", color = colors.muted)
             }
         },
     )

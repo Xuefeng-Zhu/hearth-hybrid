@@ -24,11 +24,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,12 +42,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.frankzhu.hearthhybrid.data.Reminder
 import com.frankzhu.hearthhybrid.ui.HearthUiState
 import com.frankzhu.hearthhybrid.ui.ReminderPrepState
+import com.frankzhu.hearthhybrid.ui.components.EmberMascot
+import com.frankzhu.hearthhybrid.ui.components.EmberPose
 import com.frankzhu.hearthhybrid.ui.components.RouteBadgePill
-import com.frankzhu.hearthhybrid.ui.theme.EmberColors
+import com.frankzhu.hearthhybrid.ui.theme.HearthTheme
 
 @Composable
 fun RemindersScreen(
@@ -56,98 +60,124 @@ fun RemindersScreen(
     onDismissPrep: () -> Unit,
     onRefresh: () -> Unit,
 ) {
+    val colors = HearthTheme.colors
     var showCreateDialog by remember { mutableStateOf(false) }
 
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(EmberColors.Background),
+            .background(colors.canvas),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Surface(
-            color = EmberColors.Surface,
-            border = BorderStroke(1.dp, EmberColors.Border),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text(text = "Reminders", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        text = "Scheduled on Sprite · Tap Prep for an on-device checklist",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = EmberColors.TextMuted,
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onRefresh) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Refresh",
-                            tint = EmberColors.TextMuted,
-                        )
-                    }
-                    IconButton(onClick = { showCreateDialog = true }) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Reminders",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = colors.text,
+                )
+                Text(
+                    text = "Schedule upcoming household reminders synced through your Sprite backend. Tap Prep for an on-device checklist.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.muted,
+                )
+                Row(
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Button(
+                        onClick = { showCreateDialog = true },
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accentFill,
+                            contentColor = colors.onSolid,
+                        ),
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
-                            contentDescription = "Add reminder",
-                            tint = EmberColors.Ember,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
                         )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Schedule reminder", style = MaterialTheme.typography.labelLarge)
+                    }
+                    OutlinedButton(
+                        onClick = onRefresh,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = colors.accentLight,
+                            contentColor = colors.actionText,
+                        ),
+                        border = BorderStroke(1.dp, colors.secondaryButtonBorder),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Refresh", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
         }
 
         if (state.spriteError != null) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                color = EmberColors.ErrorBg,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, EmberColors.ErrorBorder),
-            ) {
-                Text(
-                    text = state.spriteError,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = EmberColors.ErrorFg,
-                    modifier = Modifier.padding(12.dp),
-                )
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colors.dangerBg,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, colors.dangerBorder),
+                ) {
+                    Text(
+                        text = state.spriteError,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.dangerFg,
+                        modifier = Modifier.padding(14.dp),
+                    )
+                }
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (state.reminders.isEmpty()) {
-                item {
-                    Surface(
-                        color = EmberColors.SurfaceWarm,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, EmberColors.Border),
+        if (state.reminders.isEmpty()) {
+            item {
+                Surface(
+                    color = colors.paper,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, colors.border),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        EmberMascot(
+                            pose = EmberPose.IDLE,
+                            modifier = Modifier.size(64.dp),
+                            showGlow = false,
+                        )
                         Text(
-                            text = "No scheduled reminders yet. Tap + to add one on the Sprite backend.",
+                            text = "No scheduled reminders yet. Tap Schedule reminder to add one on the Sprite backend.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = EmberColors.TextMuted,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
+                            color = colors.muted,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
-            } else {
-                items(state.reminders, key = { it.id }) { reminder ->
-                    ReminderCard(
-                        reminder = reminder,
-                        onPrepClick = { onPrepOnDevice(reminder) },
-                    )
-                }
+            }
+        } else {
+            items(state.reminders, key = { it.id }) { reminder ->
+                ReminderCard(
+                    reminder = reminder,
+                    onPrepClick = { onPrepOnDevice(reminder) },
+                )
             }
         }
     }
@@ -175,16 +205,17 @@ private fun ReminderCard(
     reminder: Reminder,
     onPrepClick: () -> Unit,
 ) {
+    val colors = HearthTheme.colors
     Surface(
-        color = EmberColors.Surface,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, EmberColors.Border),
+        color = colors.paper,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, colors.border),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -194,17 +225,19 @@ private fun ReminderCard(
                 Text(
                     text = reminder.title,
                     style = MaterialTheme.typography.titleMedium,
+                    color = colors.text,
                     modifier = Modifier.weight(1f),
                 )
                 Surface(
-                    color = EmberColors.SurfaceWarm,
+                    color = colors.panelMuted,
                     shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, colors.border),
                 ) {
                     Text(
                         text = reminder.status,
                         style = MaterialTheme.typography.labelSmall,
-                        color = EmberColors.TextMuted,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        color = colors.muted,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                     )
                 }
             }
@@ -212,29 +245,33 @@ private fun ReminderCard(
                 Text(
                     text = reminder.body,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = EmberColors.Text,
+                    color = colors.secondaryText,
                 )
             }
             Text(
                 text = "Due: ${reminder.dueAt}",
                 style = MaterialTheme.typography.labelSmall,
-                color = EmberColors.TextMuted,
+                color = colors.muted,
             )
             OutlinedButton(
                 onClick = onPrepClick,
-                border = BorderStroke(1.dp, EmberColors.EmberBorder),
-                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = colors.accentLight,
+                    contentColor = colors.actionText,
+                ),
+                border = BorderStroke(1.dp, colors.secondaryButtonBorder),
+                shape = RoundedCornerShape(8.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.AutoAwesome,
                     contentDescription = null,
-                    tint = EmberColors.Ember,
+                    tint = colors.accent,
                     modifier = Modifier.size(16.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = "Prep summary on device",
-                    color = EmberColors.EmberDark,
+                    color = colors.actionText,
                     style = MaterialTheme.typography.labelMedium,
                 )
             }
@@ -247,23 +284,47 @@ private fun CreateReminderDialog(
     onDismiss: () -> Unit,
     onConfirm: (title: String, body: String, dueInMinutes: Long) -> Unit,
 ) {
+    val colors = HearthTheme.colors
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
     var dueMinutes by remember { mutableLongStateOf(60L) }
 
     val presets = listOf(15L to "15 min", 60L to "1 hour", 1440L to "Tomorrow")
 
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = colors.focus,
+        unfocusedBorderColor = colors.fieldEdge,
+        focusedLabelColor = colors.accent,
+        unfocusedLabelColor = colors.muted,
+        cursorColor = colors.accent,
+        focusedContainerColor = colors.fieldSurface,
+        unfocusedContainerColor = colors.fieldSurface,
+        focusedTextColor = colors.text,
+        unfocusedTextColor = colors.text,
+    )
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = EmberColors.Background,
-        title = { Text("New Reminder", fontWeight = FontWeight.Bold) },
+        containerColor = colors.paper,
+        titleContentColor = colors.text,
+        textContentColor = colors.text,
+        title = {
+            Text(
+                text = "New Reminder",
+                style = MaterialTheme.typography.headlineSmall,
+                color = colors.text,
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
                     label = { Text("Title") },
+                    placeholder = { Text("e.g. Soccer pickup", color = colors.muted) },
                     singleLine = true,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -271,15 +332,30 @@ private fun CreateReminderDialog(
                     onValueChange = { body = it },
                     label = { Text("Details (optional)") },
                     minLines = 2,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text("When", style = MaterialTheme.typography.labelMedium, color = EmberColors.TextMuted)
+                Text("When", style = MaterialTheme.typography.labelMedium, color = colors.muted)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     presets.forEach { (mins, label) ->
+                        val selected = dueMinutes == mins
                         FilterChip(
-                            selected = dueMinutes == mins,
+                            selected = selected,
                             onClick = { dueMinutes = mins },
                             label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = colors.accentLight,
+                                selectedLabelColor = colors.selectionText,
+                                containerColor = colors.paper,
+                                labelColor = colors.secondaryText,
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = colors.border,
+                                selectedBorderColor = colors.focus,
+                            ),
                         )
                     }
                 }
@@ -289,14 +365,18 @@ private fun CreateReminderDialog(
             Button(
                 onClick = { onConfirm(title, body, dueMinutes) },
                 enabled = title.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = EmberColors.Ember),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accentFill,
+                    contentColor = colors.onSolid,
+                ),
             ) {
                 Text("Schedule")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = EmberColors.TextMuted)
+                Text("Cancel", color = colors.muted)
             }
         },
     )
@@ -307,14 +387,18 @@ private fun ReminderPrepDialog(
     prepState: ReminderPrepState,
     onDismiss: () -> Unit,
 ) {
+    val colors = HearthTheme.colors
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = EmberColors.Background,
+        containerColor = colors.paper,
+        titleContentColor = colors.text,
+        textContentColor = colors.text,
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "Prep: ${prepState.reminder.title}",
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = colors.text,
                 )
                 prepState.result?.let { res ->
                     RouteBadgePill(badge = res.badge, actualSide = res.actualSide)
@@ -331,22 +415,29 @@ private fun ReminderPrepDialog(
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = EmberColors.Ember,
+                            color = colors.accent,
                         )
-                        Text("Generating on-device prep checklist…")
+                        Text(
+                            text = "Generating on-device prep checklist…",
+                            color = colors.muted,
+                        )
                     }
                 }
                 prepState.error != null -> {
-                    Text(text = prepState.error, color = EmberColors.ErrorFg)
+                    Text(text = prepState.error, color = colors.dangerFg)
                 }
                 prepState.result != null -> {
-                    Text(text = prepState.result.text, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = prepState.result.text,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = colors.text,
+                    )
                 }
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Done", color = EmberColors.EmberDark, fontWeight = FontWeight.Bold)
+                Text("Done", color = colors.accent, fontWeight = FontWeight.SemiBold)
             }
         },
     )
