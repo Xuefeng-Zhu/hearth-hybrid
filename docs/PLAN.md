@@ -108,5 +108,5 @@ Local commits only. No push, deploy, Sprite creation, Firebase project creation,
 - [x] shared spec + server (2026-11-27 16:51, 22 router vectors, 6 tests OK, no model imports)
 - [x] web (2026-11-27 17:00, 35 tests OK, vite build OK; needs Firebase config + Chrome on-device test by Frank)
 - [ ] android
-- [ ] ios
+- [x] ios code (2026-11-27 17:17, not compiled here; Frank builds via XcodeGen on Mac)
 - [ ] deploy Sprite, demo, submission

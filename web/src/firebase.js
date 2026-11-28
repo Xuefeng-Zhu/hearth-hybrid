@@ -26,7 +26,7 @@ import { DEFAULT_POLICY } from './router.js';
 export { InferenceMode, InferenceSource };
 
 export const DEFAULT_CLOUD_MODEL =
-  import.meta.env?.VITE_CLOUD_MODEL || 'gemini-2.5-flash';
+  import.meta.env?.VITE_CLOUD_MODEL || 'gemini-3.8-flash';
 
 const CLASSIFIER_SYSTEM_PROMPT = [
   'You are a strict JSON privacy and complexity classifier for a household assistant.',

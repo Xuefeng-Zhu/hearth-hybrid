@@ -37,7 +37,7 @@ Variables in `.env`:
 | `VITE_FIREBASE_APP_ID` | Firebase Web App ID |
 | `VITE_APPCHECK_RECAPTCHA_SITE_KEY` | reCAPTCHA Enterprise site key (production) |
 | `VITE_APPCHECK_DEBUG_TOKEN` | Optional App Check debug token for local dev (leave blank to auto-generate in console; **never commit**) |
-| `VITE_CLOUD_MODEL` | Gemini cloud model name (default: `gemini-2.5-flash`) |
+| `VITE_CLOUD_MODEL` | Gemini cloud model name (default: `gemini-3.8-flash`) |
 | `VITE_SPRITE_URL` | Sprite backend base URL (default: `http://localhost:8080`) |
 
 ## 3. Firebase App Check Debug Token (Local Dev)

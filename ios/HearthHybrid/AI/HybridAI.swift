@@ -105,7 +105,7 @@ public protocol HybridAIProviding: Sendable {
 public final class FirebaseHybridAI: HybridAIProviding {
     /// Cloud model matching `web/src/firebase.js` (billing-not-required tier).
     /// Can be overridden via Info.plist key `CLOUD_MODEL`.
-    public static let defaultCloudModelName = "gemini-2.5-flash"
+    public static let defaultCloudModelName = "gemini-3.8-flash"
 
     public let cloudModelName: String
 

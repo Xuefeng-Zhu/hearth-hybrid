@@ -31,7 +31,7 @@
 	<key>SPRITE_URL</key>
 	<string>http://localhost:8080</string>
 	<key>CLOUD_MODEL</key>
-	<string>gemini-2.5-flash</string>
+	<string>gemini-3.8-flash</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
