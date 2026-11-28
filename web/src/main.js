@@ -5,13 +5,24 @@ import {
 } from './firebase.js';
 import { runAssistant } from './assistant.js';
 import { spriteApi } from './api.js';
+import { createEmberMascot, setEmberPose, emberPoseLabel } from './ember.js';
+import { mountIcons } from './icons.js';
 
 const PRIVATE_MEMORY_KEY = 'hearth_hybrid_private_memory_v1';
+
+const VIEW_TITLES = {
+  chat: 'Chat',
+  memory: 'Memory',
+  reminders: 'Reminders',
+  timeline: 'Timeline',
+  routing: 'Routing Log',
+};
 
 // --- Local state ---
 let syncedMemory = [];
 let privateMemory = loadPrivateMemory();
 let spriteOnline = false;
+let poseResetTimer = null;
 const localStats = {
   total_requests: 0,
   by_actual_side: {
@@ -26,6 +37,10 @@ const localStats = {
 };
 
 // --- DOM elements ---
+const viewTitle = document.getElementById('view-title');
+const openMenuBtn = document.getElementById('open-menu');
+const workspaceDrawer = document.getElementById('workspace-drawer');
+
 const onDeviceChip = document.getElementById('on-device-chip');
 const onDeviceLabel = document.getElementById('on-device-label');
 const onDeviceHint = document.getElementById('on-device-hint');
@@ -38,12 +53,18 @@ const offlineLabel = document.getElementById('offline-label');
 const spritePill = document.getElementById('sprite-pill');
 const spriteLabel = document.getElementById('sprite-label');
 
+const chatView = document.getElementById('tab-chat');
+const chatScroll = document.getElementById('chat-scroll');
 const chatMessages = document.getElementById('chat-messages');
 const chatForm = document.getElementById('chat-form');
 const chatInput = document.getElementById('chat-input');
 const sendBtn = document.getElementById('send-btn');
 const keepOnDeviceToggle = document.getElementById('keep-on-device-toggle');
 const routePreview = document.getElementById('route-preview');
+const avatarHeaderSlot = document.getElementById('avatar-header');
+const welcomeEmberSlot = document.getElementById('welcome-ember');
+const avatarCaption = document.getElementById('avatar-caption');
+const threadActivity = document.getElementById('thread-activity');
 
 const memoryForm = document.getElementById('memory-form');
 const memKey = document.getElementById('mem-key');
@@ -63,6 +84,43 @@ const refreshTimelineBtn = document.getElementById('refresh-timeline-btn');
 
 const routingStatsEl = document.getElementById('routing-stats');
 const refreshRoutingBtn = document.getElementById('refresh-routing-btn');
+
+// --- Ember Mascots ---
+let headerMascot = null;
+let welcomeMascot = null;
+
+function initEmberMascots() {
+  if (avatarHeaderSlot) {
+    headerMascot = createEmberMascot('idle');
+    avatarHeaderSlot.replaceChildren(headerMascot);
+  }
+  if (welcomeEmberSlot) {
+    welcomeMascot = createEmberMascot('idle');
+    welcomeEmberSlot.replaceChildren(welcomeMascot);
+  }
+}
+
+function updateEmberState(pose, { detail = '', gaze = 0, revertAfterMs = 0 } = {}) {
+  if (poseResetTimer) {
+    clearTimeout(poseResetTimer);
+    poseResetTimer = null;
+  }
+  setEmberPose(headerMascot, { pose, gaze });
+  setEmberPose(welcomeMascot, { pose, gaze });
+  if (avatarCaption) {
+    avatarCaption.textContent = emberPoseLabel(pose, detail || 'Visible hybrid routing');
+  }
+  if (threadActivity) {
+    const busy = pose === 'thinking' || pose === 'working';
+    threadActivity.hidden = !busy;
+    if (busy) threadActivity.textContent = pose === 'working' ? 'Working' : 'Thinking';
+  }
+  if (revertAfterMs > 0) {
+    poseResetTimer = setTimeout(() => {
+      updateEmberState('idle');
+    }, revertAfterMs);
+  }
+}
 
 // --- Private memory (strictly localStorage, never sent to Sprite) ---
 function loadPrivateMemory() {
@@ -112,7 +170,25 @@ function badgeClassFor(actualSide, badge) {
   return 'badge--on-device';
 }
 
+function scrollChatToBottom() {
+  if (chatScroll) {
+    chatScroll.scrollTop = chatScroll.scrollHeight;
+  } else {
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+  }
+}
+
+function resizeChatInput() {
+  chatInput.style.height = 'auto';
+  chatInput.style.height = `${Math.min(chatInput.scrollHeight, 132)}px`;
+}
+
+function markChatActive() {
+  if (chatView) chatView.classList.add('is-chatting');
+}
+
 function appendUserMessage(text) {
+  markChatActive();
   const article = document.createElement('article');
   article.className = 'msg msg--user';
   article.innerHTML = `
@@ -120,10 +196,11 @@ function appendUserMessage(text) {
     <div class="msg__body">${escapeHtml(text)}</div>
   `;
   chatMessages.appendChild(article);
-  chatMessages.scrollTop = chatMessages.scrollHeight;
+  scrollChatToBottom();
 }
 
 function appendEmberMessage(res) {
+  markChatActive();
   const article = document.createElement('article');
   article.className = 'msg msg--ember';
 
@@ -136,7 +213,9 @@ function appendEmberMessage(res) {
     ? `<p><strong>Redacted prompt sent to cloud:</strong> <code>${escapeHtml(res.redactedPrompt)}</code> (${redactedCount} placeholder${redactedCount === 1 ? '' : 's'} restored locally)</p>`
     : '';
 
-  article.innerHTML = `
+  const card = document.createElement('div');
+  card.className = 'msg__card';
+  card.innerHTML = `
     <div class="msg__meta">
       <span class="msg__sender">Ember</span>
       <span class="badge ${bClass}">${escapeHtml(res.badge)}</span>
@@ -151,26 +230,33 @@ function appendEmberMessage(res) {
     </div>
   `;
 
-  const whyBtn = article.querySelector('.why-btn');
-  const whyDetails = article.querySelector('.why-details');
+  const whyBtn = card.querySelector('.why-btn');
+  const whyDetails = card.querySelector('.why-details');
   whyBtn.addEventListener('click', () => {
     const open = whyDetails.classList.toggle('hidden') === false;
     whyBtn.setAttribute('aria-expanded', String(open));
   });
 
+  article.append(createEmberMascot('idle'), card);
   chatMessages.appendChild(article);
-  chatMessages.scrollTop = chatMessages.scrollHeight;
+  scrollChatToBottom();
 }
 
 function appendErrorMessage(message) {
+  markChatActive();
   const article = document.createElement('article');
   article.className = 'msg msg--error';
-  article.innerHTML = `
+
+  const card = document.createElement('div');
+  card.className = 'msg__card';
+  card.innerHTML = `
     <div class="msg__meta"><span class="msg__sender">Ember</span></div>
     <div class="msg__body">${escapeHtml(message)}</div>
   `;
+
+  article.append(createEmberMascot('concerned'), card);
   chatMessages.appendChild(article);
-  chatMessages.scrollTop = chatMessages.scrollHeight;
+  scrollChatToBottom();
 }
 
 // --- Status indicators ---
@@ -225,7 +311,12 @@ async function checkSpriteHealth() {
     spritePill.classList.remove('status-pill--muted');
     spritePill.classList.add('status-pill--online');
     spriteLabel.textContent = 'Sprite connected';
-    await Promise.all([refreshMemory(), refreshReminders(), refreshTimeline(), refreshRoutingStats()]);
+    await Promise.all([
+      refreshMemory(),
+      refreshReminders(),
+      refreshTimeline(),
+      refreshRoutingStats(),
+    ]);
   } catch {
     spriteOnline = false;
     spritePill.classList.remove('status-pill--online');
@@ -236,14 +327,27 @@ async function checkSpriteHealth() {
   }
 }
 
-// --- Side Panel Renderers ---
+// --- Side Panel / Workspace View Renderers ---
+function renderEmptyState(container, message, withMascot = false) {
+  const box = document.createElement('div');
+  box.className = 'empty-state';
+  if (withMascot) {
+    box.append(createEmberMascot('sleeping'));
+  }
+  const text = document.createElement('p');
+  text.style.margin = '0';
+  text.textContent = message;
+  box.append(text);
+  container.replaceChildren(box);
+}
+
 function renderMemoryList() {
   const combined = [
     ...privateMemory.map((n) => ({ ...n, private: true })),
     ...syncedMemory.map((n) => ({ ...n, private: false })),
   ];
   if (combined.length === 0) {
-    memoryList.innerHTML = `<div class="empty-state">No household notes yet. Add a synced or private note above.</div>`;
+    renderEmptyState(memoryList, 'No household notes yet. Add a synced or private note above.');
     return;
   }
   memoryList.innerHTML = combined
@@ -280,13 +384,13 @@ async function refreshMemory() {
 
 async function refreshReminders() {
   if (!spriteOnline) {
-    remindersList.innerHTML = `<div class="empty-state">Connect Sprite backend to view & schedule reminders.</div>`;
+    renderEmptyState(remindersList, 'Connect Sprite backend to view & schedule reminders.');
     return;
   }
   try {
     const reminders = await spriteApi.listReminders();
     if (reminders.length === 0) {
-      remindersList.innerHTML = `<div class="empty-state">No reminders scheduled yet.</div>`;
+      renderEmptyState(remindersList, 'No reminders scheduled yet.');
       return;
     }
     remindersList.innerHTML = reminders
@@ -303,19 +407,23 @@ async function refreshReminders() {
       )
       .join('');
   } catch (err) {
-    remindersList.innerHTML = `<div class="empty-state">${escapeHtml(err.message)}</div>`;
+    renderEmptyState(remindersList, err.message);
   }
 }
 
 async function refreshTimeline() {
   if (!spriteOnline) {
-    timelineList.innerHTML = `<div class="empty-state">Connect Sprite backend to view timeline checkpoints.</div>`;
+    renderEmptyState(
+      timelineList,
+      'Connect Sprite backend to view timeline checkpoints.',
+      true
+    );
     return;
   }
   try {
     const events = await spriteApi.listTimeline(30);
     if (events.length === 0) {
-      timelineList.innerHTML = `<div class="empty-state">No timeline checkpoints yet.</div>`;
+      renderEmptyState(timelineList, 'No timeline checkpoints yet.', true);
       return;
     }
     timelineList.innerHTML = events
@@ -327,7 +435,7 @@ async function refreshTimeline() {
             ${
               ev.undone
                 ? `<span class="badge badge--offline">Undone</span>`
-                : `<button type="button" class="btn-ghost btn-sm undo-btn" data-id="${escapeHtml(ev.id)}">Undo</button>`
+                : `<button type="button" class="btn-secondary btn-sm undo-btn" data-id="${escapeHtml(ev.id)}">Undo</button>`
             }
           </div>
           <div class="item-card__meta">${escapeHtml(ev.entity_type)} · ${escapeHtml(new Date(ev.created_at).toLocaleString())}</div>
@@ -348,7 +456,7 @@ async function refreshTimeline() {
       });
     });
   } catch (err) {
-    timelineList.innerHTML = `<div class="empty-state">${escapeHtml(err.message)}</div>`;
+    renderEmptyState(timelineList, err.message);
   }
 }
 
@@ -398,6 +506,50 @@ async function refreshRoutingStats() {
   renderRoutingStats(null);
 }
 
+// --- Navigation & Mobile Drawer ---
+function selectTab(target) {
+  document.querySelectorAll('.tab').forEach((b) => {
+    const active = b.dataset.tab === target;
+    b.classList.toggle('tab--active', active);
+    b.setAttribute('aria-selected', String(active));
+    if (active) {
+      b.setAttribute('aria-current', 'page');
+    } else {
+      b.removeAttribute('aria-current');
+    }
+  });
+  document.querySelectorAll('.tab-pane').forEach((pane) => {
+    pane.classList.toggle('tab-pane--active', pane.id === `tab-${target}`);
+  });
+  if (viewTitle) {
+    viewTitle.textContent = VIEW_TITLES[target] || 'Hearth';
+  }
+  if (workspaceDrawer?.open) {
+    workspaceDrawer.close();
+  }
+  if (target === 'timeline') refreshTimeline();
+  if (target === 'routing') refreshRoutingStats();
+}
+
+if (openMenuBtn && workspaceDrawer) {
+  openMenuBtn.addEventListener('click', () => {
+    if (typeof workspaceDrawer.showModal === 'function') {
+      workspaceDrawer.showModal();
+      openMenuBtn.setAttribute('aria-expanded', 'true');
+    }
+  });
+
+  workspaceDrawer.addEventListener('close', () => {
+    openMenuBtn.setAttribute('aria-expanded', 'false');
+  });
+
+  workspaceDrawer.addEventListener('click', (e) => {
+    if (e.target === workspaceDrawer) {
+      workspaceDrawer.close();
+    }
+  });
+}
+
 // --- Event Listeners ---
 onDeviceChip.addEventListener('click', () => {
   const willShow = onDeviceHint.classList.contains('hidden');
@@ -415,24 +567,23 @@ keepOnDeviceToggle.addEventListener('change', updateRoutePreview);
 document.querySelectorAll('.sample-chip').forEach((chip) => {
   chip.addEventListener('click', () => {
     chatInput.value = chip.dataset.prompt || '';
+    resizeChatInput();
     chatInput.focus();
+    updateEmberState('listening', { gaze: 0.2, revertAfterMs: 1650 });
   });
 });
 
 document.querySelectorAll('.tab').forEach((tabBtn) => {
   tabBtn.addEventListener('click', () => {
-    const target = tabBtn.dataset.tab;
-    document.querySelectorAll('.tab').forEach((b) => {
-      const active = b.dataset.tab === target;
-      b.classList.toggle('tab--active', active);
-      b.setAttribute('aria-selected', String(active));
-    });
-    document.querySelectorAll('.tab-pane').forEach((pane) => {
-      pane.classList.toggle('tab-pane--active', pane.id === `tab-${target}`);
-    });
-    if (target === 'timeline') refreshTimeline();
-    if (target === 'routing') refreshRoutingStats();
+    selectTab(tabBtn.dataset.tab);
   });
+});
+
+chatInput.addEventListener('input', () => {
+  resizeChatInput();
+  const len = chatInput.value.length;
+  const gaze = len ? Math.max(-1, Math.min(1, (len % 28) / 14 - 1)) : 0;
+  updateEmberState('listening', { gaze, revertAfterMs: 1650 });
 });
 
 chatForm.addEventListener('submit', async (e) => {
@@ -441,8 +592,10 @@ chatForm.addEventListener('submit', async (e) => {
   if (!prompt) return;
 
   chatInput.value = '';
+  resizeChatInput();
   sendBtn.disabled = true;
   appendUserMessage(prompt);
+  updateEmberState('thinking', { detail: 'Routing request' });
 
   try {
     const res = await runAssistant(prompt, {
@@ -460,9 +613,11 @@ chatForm.addEventListener('submit', async (e) => {
     localStats.total_latency_ms += res.latencyMs;
 
     appendEmberMessage(res);
+    updateEmberState('happy', { detail: res.badge, revertAfterMs: 1500 });
     refreshRoutingStats();
   } catch (err) {
     appendErrorMessage(err?.message || 'Unable to complete request.');
+    updateEmberState('concerned', { detail: 'Check configuration', revertAfterMs: 1800 });
   } finally {
     sendBtn.disabled = false;
     chatInput.focus();
@@ -492,10 +647,12 @@ memoryForm.addEventListener('submit', async (e) => {
     updated.unshift({ key, value, tags, updated_at: new Date().toISOString() });
     savePrivateMemory(updated);
     renderMemoryList();
+    updateEmberState('remembering', { detail: 'Saved on device', revertAfterMs: 1500 });
   } else {
     try {
       await spriteApi.putMemory({ key, value, tags, private: false });
       await Promise.all([refreshMemory(), refreshTimeline()]);
+      updateEmberState('remembering', { detail: 'Synced to Sprite', revertAfterMs: 1500 });
     } catch (err) {
       alert(`Could not sync note to Sprite: ${err.message}`);
       return;
@@ -543,6 +700,8 @@ function initDefaultDueTime() {
 }
 
 async function boot() {
+  mountIcons();
+  initEmberMascots();
   initDefaultDueTime();
   updateOnlineStatus();
   renderMemoryList();
