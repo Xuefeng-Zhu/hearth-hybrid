@@ -25,32 +25,22 @@
             type="button"
             class="nav-link tab tab--active"
             role="tab"
-            data-tab="chat"
-            data-view="chat"
+            data-tab="home"
+            data-view="home"
             aria-selected="true"
             aria-current="page"
           >
+            <span data-icon="home"></span> Home
+          </button>
+          <button
+            type="button"
+            class="nav-link tab"
+            role="tab"
+            data-tab="chat"
+            data-view="chat"
+            aria-selected="false"
+          >
             <span data-icon="message"></span> Chat
-          </button>
-          <button
-            type="button"
-            class="nav-link tab"
-            role="tab"
-            data-tab="memory"
-            data-view="memory"
-            aria-selected="false"
-          >
-            <span data-icon="book"></span> Memory
-          </button>
-          <button
-            type="button"
-            class="nav-link tab"
-            role="tab"
-            data-tab="reminders"
-            data-view="reminders"
-            aria-selected="false"
-          >
-            <span data-icon="bell"></span> Reminders
           </button>
           <button
             type="button"
@@ -66,20 +56,49 @@
             type="button"
             class="nav-link tab"
             role="tab"
+            data-tab="reminders"
+            data-view="reminders"
+            aria-selected="false"
+          >
+            <span data-icon="bell"></span> Reminders
+          </button>
+          <button
+            type="button"
+            class="nav-link tab"
+            role="tab"
+            data-tab="memory"
+            data-view="memory"
+            aria-selected="false"
+          >
+            <span data-icon="book"></span> Memory
+          </button>
+          <button
+            type="button"
+            class="nav-link tab"
+            role="tab"
             data-tab="routing"
             data-view="routing"
             aria-selected="false"
           >
-            <span data-icon="route"></span> Routing Log
+            <span data-icon="route"></span> Routing log
           </button>
         </nav>
 
-        <div class="workspace-settings">
-          <p class="workspace-status">
+        <nav class="workspace-settings" aria-label="Preferences">
+          <p class="workspace-status" id="sidebar-status">
             <span class="dot" aria-hidden="true"></span>
-            <span>Hybrid AI · Ember</span>
+            <span id="sidebar-mode-label">Hybrid mode</span>
           </p>
-        </div>
+          <button
+            type="button"
+            class="nav-link settings-trigger"
+            id="open-settings-btn"
+            aria-haspopup="dialog"
+            aria-controls="settings-dialog"
+          >
+            <span data-icon="settings"></span> Settings
+          </button>
+        </nav>
       </aside>
 
       <main>
@@ -97,7 +116,7 @@
             <span data-icon="menu" data-icon-size="23"></span>
           </button>
 
-          <h1 id="view-title" tabindex="-1">Chat</h1>
+          <h1 id="view-title" tabindex="-1">Home</h1>
 
           <div class="header-actions status-bar">
             <button
@@ -140,10 +159,37 @@
           </div>
         </section>
 
+        <!-- Home View (default) -->
+        <section
+          id="tab-home"
+          class="view home-view panel tab-pane tab-pane--active"
+          role="tabpanel"
+          aria-labelledby="view-title"
+        >
+          <div class="home-inner">
+            <div class="home-heading split-heading">
+              <div class="home-date" id="home-date">
+                <time id="home-date-full"></time>
+              </div>
+              <button
+                type="button"
+                class="home-edit"
+                id="home-refresh-btn"
+                title="Refresh Home panels"
+              >
+                <span data-icon="grid" data-icon-size="17"></span>
+                <span id="home-edit-label">Refresh panels</span>
+              </button>
+            </div>
+
+            <div id="home-grid" class="home-grid"></div>
+          </div>
+        </section>
+
         <!-- Chat View -->
         <section
           id="tab-chat"
-          class="view chat-view tab-pane tab-pane--active"
+          class="view chat-view tab-pane"
           role="tabpanel"
           aria-labelledby="view-title"
         >
@@ -151,18 +197,53 @@
             <header class="thread-header">
               <div id="avatar-header" class="avatar-header" aria-hidden="true"></div>
               <div class="thread-heading">
-                <h2 id="thread-title">Ember</h2>
-                <p id="avatar-caption">Ready · Private household helper</p>
+                <h2 id="thread-title">Main</h2>
+                <p id="avatar-caption">Listening</p>
               </div>
-              <span id="thread-activity" class="thread-activity" role="status" hidden>Thinking</span>
+              <span id="thread-activity" class="thread-activity visually-hidden" role="status" hidden>Thinking</span>
+              <button
+                type="button"
+                id="open-chat-search"
+                class="chat-search-icon"
+                title="Search messages"
+                aria-label="Search messages"
+                aria-expanded="false"
+                aria-controls="chat-find"
+              >
+                <span data-icon="search" data-icon-size="18"></span>
+              </button>
             </header>
+
+            <div id="chat-find" class="chat-find hidden" role="search" aria-label="Find in Main">
+              <div class="chat-find__inner">
+                <div class="chat-find__field">
+                  <span data-icon="search" data-icon-size="16"></span>
+                  <input
+                    id="chat-search-input"
+                    type="search"
+                    placeholder="Find in Main…"
+                    aria-label="Find in Main"
+                  />
+                </div>
+                <span id="chat-search-count" class="chat-find__count" aria-live="polite"></span>
+                <button
+                  type="button"
+                  id="close-chat-search"
+                  class="icon-button"
+                  aria-label="Close search"
+                  title="Close search"
+                >
+                  <span data-icon="x" data-icon-size="18"></span>
+                </button>
+              </div>
+            </div>
 
             <div id="chat-scroll" class="chat-scroll">
               <section id="welcome" class="welcome">
                 <div id="welcome-ember" class="welcome-ember" aria-hidden="true"></div>
                 <h2>What’s on your mind?</h2>
                 <p>
-                  Private notes stay on your device, and complex private requests are redacted locally before reaching cloud Gemini.
+                  Make a plan, recall a household detail, or jot down a private note that stays on this device.
                 </p>
               </section>
 
@@ -170,13 +251,19 @@
             </div>
 
             <div class="chat-composer-area">
-              <div class="sample-prompts prompts" aria-label="Example prompts">
+              <div class="sample-prompts prompts chip-strip" aria-label="Routing options and example prompts">
+                <label class="keep-device-chip toggle" title="Force strictly on-device inference">
+                  <input type="checkbox" id="keep-on-device-toggle" />
+                  <span class="toggle__track" aria-hidden="true"></span>
+                  <span class="toggle__label">Keep on device</span>
+                </label>
+
                 <button
                   type="button"
                   class="sample-chip"
                   data-prompt="Note our alarm code is 4829 and Mia's pediatrician is Dr. Sarah Lin."
                 >
-                  <span data-icon="shield" data-icon-size="16"></span>
+                  <span data-icon="shield" data-icon-size="15"></span>
                   <span>Private note → On device</span>
                 </button>
                 <button
@@ -184,7 +271,7 @@
                   class="sample-chip"
                   data-prompt="Plan a budget for Dr. Sarah Lin's visit at 1205 Oak Ave (415-555-0123) costing $320 for asthma therapy."
                 >
-                  <span data-icon="sparkle" data-icon-size="16"></span>
+                  <span data-icon="sparkle" data-icon-size="15"></span>
                   <span>Health budget → Redacted→Cloud</span>
                 </button>
                 <button
@@ -192,7 +279,7 @@
                   class="sample-chip"
                   data-prompt="Give me a 5-day vegetarian dinner plan with quick prep times."
                 >
-                  <span data-icon="cloud" data-icon-size="16"></span>
+                  <span data-icon="cloud" data-icon-size="15"></span>
                   <span>Meal plan → Cloud</span>
                 </button>
                 <button
@@ -200,37 +287,55 @@
                   class="sample-chip"
                   data-prompt="Remind me to pack soccer cleats tonight."
                 >
-                  <span data-icon="bell" data-icon-size="16"></span>
+                  <span data-icon="bell" data-icon-size="15"></span>
                   <span>Simple chore → Hybrid</span>
                 </button>
               </div>
 
-              <form id="chat-form" class="composer">
-                <div class="composer__controls">
-                  <label class="toggle">
-                    <input type="checkbox" id="keep-on-device-toggle" />
-                    <span class="toggle__track"></span>
-                    <span class="toggle__label">Keep on device</span>
-                  </label>
-                  <span id="route-preview" class="route-preview">Smart routing active</span>
-                </div>
+              <span id="route-preview" class="route-preview visually-hidden" aria-live="polite">
+                Smart routing active
+              </span>
 
+              <form id="chat-form" class="composer">
                 <div class="composer__row">
-                  <label class="visually-hidden" for="chat-input">Message Ember</label>
+                  <button
+                    type="button"
+                    id="attach-btn"
+                    class="composer-icon-btn composer-attach"
+                    aria-label="Attach files (unavailable)"
+                    title="Attach files (unavailable)"
+                    disabled
+                  >
+                    <span data-icon="paperclip" data-icon-size="20"></span>
+                  </button>
+
+                  <label class="visually-hidden" for="chat-input">Message Hearth</label>
                   <textarea
                     id="chat-input"
                     rows="1"
-                    placeholder="Message Ember…"
+                    placeholder="Message Hearth…"
                     required
                   ></textarea>
+
+                  <button
+                    type="button"
+                    id="mic-btn"
+                    class="composer-icon-btn composer-mic"
+                    aria-label="Voice input (unavailable)"
+                    title="Voice input (unavailable)"
+                    disabled
+                  >
+                    <span data-icon="mic" data-icon-size="19"></span>
+                  </button>
+
                   <button
                     id="send-btn"
                     type="submit"
                     class="composer-send"
                     aria-label="Send message"
-                    title="Send"
+                    title="Send message"
                   >
-                    <span data-icon="send" data-icon-size="20"></span>
+                    <span data-icon="send" data-icon-size="19"></span>
                   </button>
                 </div>
               </form>
@@ -321,7 +426,7 @@
         <section id="tab-routing" class="view panel tab-pane" role="tabpanel" aria-labelledby="view-title">
           <div class="section-intro split-heading">
             <div>
-              <h2>Routing Log</h2>
+              <h2>Routing log</h2>
               <p class="pane-caption">Visible hybrid routing telemetry across on-device, redacted cloud, and cloud inference.</p>
             </div>
             <button id="refresh-routing-btn" type="button" class="btn-secondary btn-sm">
@@ -352,31 +457,77 @@
           <button
             type="button"
             class="nav-link tab tab--active"
-            data-tab="chat"
-            data-view="chat"
+            data-tab="home"
+            data-view="home"
             aria-current="page"
           >
+            <span data-icon="home"></span> Home
+          </button>
+          <button type="button" class="nav-link tab" data-tab="chat" data-view="chat">
             <span data-icon="message"></span> Chat
-          </button>
-          <button type="button" class="nav-link tab" data-tab="memory" data-view="memory">
-            <span data-icon="book"></span> Memory
-          </button>
-          <button type="button" class="nav-link tab" data-tab="reminders" data-view="reminders">
-            <span data-icon="bell"></span> Reminders
           </button>
           <button type="button" class="nav-link tab" data-tab="timeline" data-view="timeline">
             <span data-icon="clock"></span> Timeline
           </button>
+          <button type="button" class="nav-link tab" data-tab="reminders" data-view="reminders">
+            <span data-icon="bell"></span> Reminders
+          </button>
+          <button type="button" class="nav-link tab" data-tab="memory" data-view="memory">
+            <span data-icon="book"></span> Memory
+          </button>
           <button type="button" class="nav-link tab" data-tab="routing" data-view="routing">
-            <span data-icon="route"></span> Routing Log
+            <span data-icon="route"></span> Routing log
           </button>
         </nav>
       </div>
       <div class="workspace-settings">
         <p class="workspace-status">
           <span class="dot" aria-hidden="true"></span>
-          <span>Hybrid AI · Ember</span>
+          <span id="drawer-mode-label">Hybrid mode</span>
         </p>
+        <button
+          type="button"
+          class="nav-link settings-trigger"
+          id="drawer-settings-btn"
+          aria-haspopup="dialog"
+          aria-controls="settings-dialog"
+        >
+          <span data-icon="settings"></span> Settings
+        </button>
+      </div>
+    </dialog>
+
+    <!-- Workspace Settings Dialog -->
+    <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-dialog-title">
+      <div class="settings-dialog__inner">
+        <header class="settings-dialog__header split-heading">
+          <h2 id="settings-dialog-title">Workspace settings</h2>
+          <form method="dialog">
+            <button type="submit" class="icon-button" aria-label="Close settings">
+              <span data-icon="x" data-icon-size="18"></span>
+            </button>
+          </form>
+        </header>
+        <div class="settings-dialog__body">
+          <div class="home-detail">
+            <span>Routing mode</span>
+            <span id="settings-routing-mode" class="home-status">Smart hybrid</span>
+          </div>
+          <div class="home-detail">
+            <span>On-device AI</span>
+            <span id="settings-nano-status" class="home-status">Checking…</span>
+          </div>
+          <div class="home-detail">
+            <span>Sprite sync</span>
+            <span id="settings-sprite-status" class="home-status">Checking…</span>
+          </div>
+          <p class="settings-dialog__note" id="settings-nano-hint"></p>
+        </div>
+        <footer class="settings-dialog__footer">
+          <form method="dialog">
+            <button type="submit" class="btn-primary btn-sm">Done</button>
+          </form>
+        </footer>
       </div>
     </dialog>
 
