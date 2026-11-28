@@ -825,6 +825,56 @@ main {
   line-height: 1.5;
 }
 
+.msg--ember .msg__body {
+  white-space: normal;
+}
+
+.msg__body p,
+.msg__body ul,
+.msg__body ol,
+.msg__body h4 {
+  margin: 0 0 var(--space-2);
+}
+
+.msg__body :is(p, ul, ol, h4):last-child {
+  margin-bottom: 0;
+}
+
+.msg__body ul,
+.msg__body ol {
+  padding-inline-start: var(--space-5);
+}
+
+.msg__body li + li {
+  margin-top: var(--space-1);
+}
+
+.msg__body li > ul,
+.msg__body li > ol {
+  margin-top: var(--space-1);
+  margin-bottom: 0;
+}
+
+.msg__body h4 {
+  font-size: 15.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.msg__body h4:not(:first-child) {
+  margin-top: var(--space-3);
+}
+
+.msg__body code {
+  background: var(--code-bg);
+  color: var(--text);
+  padding: 1px 5px;
+  border-radius: var(--radius-small);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+}
+
 /* Route Badges */
 .badge {
   display: inline-flex;

@@ -65,6 +65,7 @@ import com.frankzhu.hearthhybrid.ui.ChatMessage
 import com.frankzhu.hearthhybrid.ui.HearthUiState
 import com.frankzhu.hearthhybrid.ui.components.EmberMascot
 import com.frankzhu.hearthhybrid.ui.components.EmberPose
+import com.frankzhu.hearthhybrid.ui.components.MarkdownText
 import com.frankzhu.hearthhybrid.ui.components.RouteBadgePill
 import com.frankzhu.hearthhybrid.ui.theme.HearthTheme
 
@@ -559,11 +560,19 @@ private fun ChatBubble(
                     }
                 }
 
-                Text(
-                    text = message.text,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = bodyColor,
-                )
+                if (isError) {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = bodyColor,
+                    )
+                } else {
+                    MarkdownText(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = bodyColor,
+                    )
+                }
             }
         }
     }

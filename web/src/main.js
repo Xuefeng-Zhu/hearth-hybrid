@@ -7,6 +7,7 @@ import { runAssistant } from './assistant.js';
 import { spriteApi } from './api.js';
 import { createEmberMascot, setEmberPose, emberPoseLabel } from './ember.js';
 import { mountIcons } from './icons.js';
+import { renderMarkdown } from './markdown.js';
 
 const PRIVATE_MEMORY_KEY = 'hearth_hybrid_private_memory_v1';
 
@@ -221,7 +222,7 @@ function appendEmberMessage(res) {
       <span class="badge ${bClass}">${escapeHtml(res.badge)}</span>
       <button type="button" class="why-btn" aria-expanded="false">Why?</button>
     </div>
-    <div class="msg__body">${escapeHtml(res.text)}</div>
+    <div class="msg__body">${renderMarkdown(res.text)}</div>
     <div class="why-details hidden">
       <p><strong>Rule:</strong> <code>${escapeHtml(res.routeDecision.rule_id)}</code> — ${escapeHtml(res.routeDecision.reason)}</p>
       <p><strong>Ran on:</strong> ${escapeHtml(res.ranOn)} · <strong>Latency:</strong> ${res.latencyMs} ms · <strong>Classifier:</strong> ${res.usedFallbackClassifier ? 'local regex fallback' : 'on-device AI'}</p>

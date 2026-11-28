@@ -430,11 +430,19 @@ struct ChatView: View {
                         Spacer(minLength: 0)
                     }
 
-                    Text(message.text)
-                        .font(.body)
-                        .lineSpacing(3)
-                        .foregroundStyle(bodyColor)
-                        .textSelection(.enabled)
+                    if message.sender == .ember {
+                        MarkdownText(text: message.text)
+                            .font(.body)
+                            .lineSpacing(3)
+                            .foregroundStyle(bodyColor)
+                            .textSelection(.enabled)
+                    } else {
+                        Text(message.text)
+                            .font(.body)
+                            .lineSpacing(3)
+                            .foregroundStyle(bodyColor)
+                            .textSelection(.enabled)
+                    }
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
