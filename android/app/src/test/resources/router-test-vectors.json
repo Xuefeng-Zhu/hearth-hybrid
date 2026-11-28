@@ -1,0 +1,226 @@
+{
+  "version": "1.0.0",
+  "policy": "routing-policy.json",
+  "vectors": [
+    {
+      "id": "v01_keep_on_device_simple",
+      "description": "User override forces local for simple non-sensitive prompt",
+      "input": {
+        "online": true,
+        "keepOnDevice": true,
+        "classifier": { "sensitive": false, "complexity": "low", "needs_world_knowledge": false }
+      },
+      "expected": { "route": "local", "badge": "On device", "rule_id": "user_keep_on_device" }
+    },
+    {
+      "id": "v02_keep_on_device_complex_cloud_candidate",
+      "description": "User override forces local even for high-complexity world-knowledge prompt",
+      "input": {
+        "online": true,
+        "keepOnDevice": true,
+        "classifier": { "sensitive": false, "complexity": "high", "needs_world_knowledge": true }
+      },
+      "expected": { "route": "local", "badge": "On device", "rule_id": "user_keep_on_device" }
+    },
+    {
+      "id": "v03_keep_on_device_sensitive_high",
+      "description": "User override prevents cloud redaction path for sensitive high-complexity prompt",
+      "input": {
+        "online": true,
+        "keepOnDevice": true,
+        "classifier": { "sensitive": true, "complexity": "high", "needs_world_knowledge": false }
+      },
+      "expected": { "route": "local", "badge": "On device", "rule_id": "user_keep_on_device" }
+    },
+    {
+      "id": "v04_keep_on_device_while_offline",
+      "description": "User override takes precedence over offline badge",
+      "input": {
+        "online": false,
+        "keepOnDevice": true,
+        "classifier": { "sensitive": false, "complexity": "high", "needs_world_knowledge": false }
+      },
+      "expected": { "route": "local", "badge": "On device", "rule_id": "user_keep_on_device" }
+    },
+    {
+      "id": "v05_keep_on_device_sensitive_low_offline",
+      "description": "User override with sensitive low complexity while offline",
+      "input": {
+        "online": false,
+        "keepOnDevice": true,
+        "classifier": { "sensitive": true, "complexity": "low", "needs_world_knowledge": false }
+      },
+      "expected": { "route": "local", "badge": "On device", "rule_id": "user_keep_on_device" }
+    },
+    {
+      "id": "v06_offline_simple_non_sensitive",
+      "description": "Offline simple prompt uses local with Offline fallback badge",
+      "input": {
+        "online": false,
+        "keepOnDevice": false,
+        "classifier": { "sensitive": false, "complexity": "low", "needs_world_knowledge": false }
+      },
+      "expected": { "route": "local", "badge": "Offline fallback", "rule_id": "offline_fallback" }
+    },
+    {
+      "id": "v07_offline_complex_non_sensitive",
+      "description": "Offline complex prompt falls back to local",
+      "input": {
+        "online": false,
+        "keepOnDevice": false,
+        "classifier": { "sensitive": false, "complexity": "high", "needs_world_knowledge": false }
+      },
+      "expected": { "route": "local", "badge": "Offline fallback", "rule_id": "offline_fallback" }
+    },
+    {
+      "id": "v08_offline_world_knowledge",
+      "description": "Offline world-knowledge prompt falls back to local",
+      "input": {
+        "online": false,
+        "keepOnDevice": false,
+        "classifier": { "sensitive": false, "complexity": "low", "needs_world_knowledge": true }
+      },
+      "expected": { "route": "local", "badge": "Offline fallback", "rule_id": "offline_fallback" }
+    },
+    {
+      "id": "v09_offline_sensitive_low",
+      "description": "Offline sensitive low-complexity prompt shows Offline fallback",
+      "input": {
+        "online": false,
+        "keepOnDevice": false,
+        "classifier": { "sensitive": true, "complexity": "low", "needs_world_knowledge": false }
+      },
+      "expected": { "route": "local", "badge": "Offline fallback", "rule_id": "offline_fallback" }
+    },
+    {
+      "id": "v10_offline_sensitive_high",
+      "description": "Offline sensitive high-complexity prompt cannot call cloud and stays local",
+      "input": {
+        "online": false,
+        "keepOnDevice": false,
+        "classifier": { "sensitive": true, "complexity": "high", "needs_world_knowledge": false }
+      },
+      "expected": { "route": "local", "badge": "Offline fallback", "rule_id": "offline_fallback" }
+    },
+    {
+      "id": "v11_offline_sensitive_high_world_knowledge",
+      "description": "Offline sensitive high-complexity with world knowledge stays local",
+      "input": {
+        "online": false,
+        "keepOnDevice": false,
+        "classifier": { "sensitive": true, "complexity": "high", "needs_world_knowledge": true }
+      },
+      "expected": { "route": "local", "badge": "Offline fallback", "rule_id": "offline_fallback" }
+    },
+    {
+      "id": "v12_online_sensitive_low_no_wk",
+      "description": "Online sensitive low-complexity note stays strictly on device",
+      "input": {
+        "online": true,
+        "keepOnDevice": false,
+        "classifier": { "sensitive": true, "complexity": "low", "needs_world_knowledge": false }
+      },
+      "expected": { "route": "local", "badge": "On device", "rule_id": "sensitive_low_local" }
+    },
+    {
+      "id": "v13_online_sensitive_low_with_wk",
+      "description": "Online sensitive low-complexity still stays on device even if world knowledge flagged",
+      "input": {
+        "online": true,
+        "keepOnDevice": false,
+        "classifier": { "sensitive": true, "complexity": "low", "needs_world_knowledge": true }
+      },
+      "expected": { "route": "local", "badge": "On device", "rule_id": "sensitive_low_local" }
+    },
+    {
+      "id": "v14_online_sensitive_high_no_wk",
+      "description": "Online sensitive high-complexity health/budget planning uses redact then cloud",
+      "input": {
+        "online": true,
+        "keepOnDevice": false,
+        "classifier": { "sensitive": true, "complexity": "high", "needs_world_knowledge": false }
+      },
+      "expected": { "route": "redact_then_cloud", "badge": "Redacted → Cloud", "rule_id": "sensitive_high_redact_cloud" }
+    },
+    {
+      "id": "v15_online_sensitive_high_with_wk",
+      "description": "Online sensitive high-complexity with world knowledge uses redact then cloud",
+      "input": {
+        "online": true,
+        "keepOnDevice": false,
+        "classifier": { "sensitive": true, "complexity": "high", "needs_world_knowledge": true }
+      },
+      "expected": { "route": "redact_then_cloud", "badge": "Redacted → Cloud", "rule_id": "sensitive_high_redact_cloud" }
+    },
+    {
+      "id": "v16_online_non_sensitive_low_no_wk",
+      "description": "Simple household chore reminder uses hybrid (prefer on-device)",
+      "input": {
+        "online": true,
+        "keepOnDevice": false,
+        "classifier": { "sensitive": false, "complexity": "low", "needs_world_knowledge": false }
+      },
+      "expected": { "route": "hybrid", "badge": "On device", "rule_id": "low_complexity_hybrid" }
+    },
+    {
+      "id": "v17_online_non_sensitive_low_with_wk",
+      "description": "Simple prompt needing world knowledge routes to cloud",
+      "input": {
+        "online": true,
+        "keepOnDevice": false,
+        "classifier": { "sensitive": false, "complexity": "low", "needs_world_knowledge": true }
+      },
+      "expected": { "route": "cloud", "badge": "Cloud", "rule_id": "default_cloud" }
+    },
+    {
+      "id": "v18_online_non_sensitive_high_no_wk",
+      "description": "Complex weekly meal plan routes to cloud",
+      "input": {
+        "online": true,
+        "keepOnDevice": false,
+        "classifier": { "sensitive": false, "complexity": "high", "needs_world_knowledge": false }
+      },
+      "expected": { "route": "cloud", "badge": "Cloud", "rule_id": "default_cloud" }
+    },
+    {
+      "id": "v19_online_non_sensitive_high_with_wk",
+      "description": "Complex travel itinerary with world knowledge routes to cloud",
+      "input": {
+        "online": true,
+        "keepOnDevice": false,
+        "classifier": { "sensitive": false, "complexity": "high", "needs_world_knowledge": true }
+      },
+      "expected": { "route": "cloud", "badge": "Cloud", "rule_id": "default_cloud" }
+    },
+    {
+      "id": "v20_keep_on_device_low_wk_online",
+      "description": "User override beats world-knowledge cloud rule",
+      "input": {
+        "online": true,
+        "keepOnDevice": true,
+        "classifier": { "sensitive": false, "complexity": "low", "needs_world_knowledge": true }
+      },
+      "expected": { "route": "local", "badge": "On device", "rule_id": "user_keep_on_device" }
+    },
+    {
+      "id": "v21_offline_non_sensitive_high_with_wk",
+      "description": "Offline complex world-knowledge request still falls back locally",
+      "input": {
+        "online": false,
+        "keepOnDevice": false,
+        "classifier": { "sensitive": false, "complexity": "high", "needs_world_knowledge": true }
+      },
+      "expected": { "route": "local", "badge": "Offline fallback", "rule_id": "offline_fallback" }
+    },
+    {
+      "id": "v22_keep_on_device_sensitive_low_online",
+      "description": "User override on already-local sensitive low prompt uses override rule",
+      "input": {
+        "online": true,
+        "keepOnDevice": true,
+        "classifier": { "sensitive": true, "complexity": "low", "needs_world_knowledge": false }
+      },
+      "expected": { "route": "local", "badge": "On device", "rule_id": "user_keep_on_device" }
+    }
+  ]
+}
