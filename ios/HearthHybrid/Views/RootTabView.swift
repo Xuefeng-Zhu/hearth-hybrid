@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Top-level tab container for Hearth Hybrid iOS.
+/// Top-level tab container for Hearth Hybrid iOS with Hearth plum tint and tab labels.
 struct RootTabView: View {
     @Bindable var viewModel: HearthViewModel
 
@@ -13,27 +13,23 @@ struct RootTabView: View {
 
     var body: some View {
         TabView {
-            ChatView(viewModel: viewModel)
-                .tabItem {
-                    Label("Ember", systemImage: "flame.fill")
-                }
+            Tab("Chat", systemImage: "message") {
+                ChatView(viewModel: viewModel)
+            }
 
-            MemoryView(viewModel: viewModel)
-                .tabItem {
-                    Label("Memory", systemImage: "note.text")
-                }
+            Tab("Memory", systemImage: "book.closed") {
+                MemoryView(viewModel: viewModel)
+            }
 
-            RemindersView(viewModel: viewModel)
-                .tabItem {
-                    Label("Reminders", systemImage: "bell.badge")
-                }
+            Tab("Reminders", systemImage: "bell") {
+                RemindersView(viewModel: viewModel)
+            }
 
-            ActivityView(viewModel: viewModel)
-                .tabItem {
-                    Label("Activity", systemImage: "chart.bar.xaxis")
-                }
+            Tab("Activity", systemImage: "clock.arrow.circlepath") {
+                ActivityView(viewModel: viewModel)
+            }
         }
-        .tint(EmberTheme.ember)
+        .tint(EmberTheme.accent)
         .task {
             await viewModel.boot()
         }

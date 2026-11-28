@@ -1,7 +1,8 @@
+import Router
 import SwiftUI
 
 /// Inspectable "Why?" sheet explaining how Ember routed a message and showing
-/// any locally redacted prompt + restored placeholder mapping.
+/// any locally redacted prompt + restored placeholder mapping, styled with Hearth paper cards.
 struct WhySheetView: View {
     let details: WhyDetails
     @Environment(\.dismiss) private var dismiss
@@ -9,9 +10,9 @@ struct WhySheetView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    // Header badge & reason
-                    VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 14) {
+                    // Header reason & route summary card
+                    VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             RouteBadgeView(
                                 label: details.badge,
@@ -23,36 +24,55 @@ struct WhySheetView: View {
                             Spacer()
                             Text("\(details.latencyMs) ms")
                                 .font(.caption.monospacedDigit())
-                                .foregroundStyle(EmberTheme.textMuted)
+                                .foregroundStyle(EmberTheme.muted)
                         }
 
                         Text(details.reason)
                             .font(.body.weight(.medium))
                             .foregroundStyle(EmberTheme.text)
+
+                        Rectangle()
+                            .fill(EmberTheme.border)
+                            .frame(height: 1)
+
+                        detailRow("Matched rule", value: details.ruleID, monospace: true)
+                        detailRow("Intended route", value: details.intendedRoute.rawValue, monospace: true)
+                        detailRow(
+                            "Actually ran on",
+                            value: details.ranOn == .device
+                                ? "On device (Apple Intelligence)"
+                                : "Cloud (Gemini)"
+                        )
+                        detailRow(
+                            "Tokens (local / cloud)",
+                            value: "\(details.tokensLocal) local · \(details.tokensCloud) cloud"
+                        )
                     }
                     .padding(14)
-                    .background(EmberTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+                    .background(EmberTheme.paper, in: RoundedRectangle(cornerRadius: 12))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 14)
+                        RoundedRectangle(cornerRadius: 12)
                             .stroke(EmberTheme.border, lineWidth: 1)
                     )
 
-                    // Routing metadata
-                    sectionCard(title: "Routing Decision") {
-                        detailRow("Rule ID", value: details.ruleID, monospace: true)
-                        detailRow("Intended route", value: details.intendedRoute.rawValue, monospace: true)
-                        detailRow("Ran on", value: details.ranOn == .device ? "On device (Apple Intelligence)" : "Cloud (Gemini)")
+                    // On-device classifier signals
+                    sectionCard(title: "On-device Classifier") {
                         detailRow(
-                            "Classifier",
-                            value: details.usedFallbackClassifier ? "Local regex fallback" : "On-device AI"
+                            "Classifier engine",
+                            value: details.usedFallbackClassifier
+                                ? "Local regex fallback"
+                                : "Apple Intelligence (ONLY_ON_DEVICE)"
                         )
-                        detailRow("Tokens (local / cloud)", value: "\(details.tokensLocal) / \(details.tokensCloud)")
-                    }
-
-                    // Classifier signals
-                    sectionCard(title: "Classifier Signals") {
-                        detailRow("Sensitive", value: details.classifier.sensitive ? "true" : "false", monospace: true)
-                        detailRow("Complexity", value: details.classifier.complexity.rawValue, monospace: true)
+                        detailRow(
+                            "Sensitive / private",
+                            value: details.classifier.sensitive ? "true" : "false",
+                            monospace: true
+                        )
+                        detailRow(
+                            "Complexity",
+                            value: details.classifier.complexity.rawValue,
+                            monospace: true
+                        )
                         detailRow(
                             "Needs world knowledge",
                             value: details.classifier.needsWorldKnowledge ? "true" : "false",
@@ -63,51 +83,63 @@ struct WhySheetView: View {
                     // Redaction breakdown (when redact_then_cloud was used)
                     if let redacted = details.redactedPrompt {
                         let mapping = details.redactionMapping ?? [:]
-                        sectionCard(title: "Local Redaction (Stayed on iPhone)") {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Prompt sent to cloud:")
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Redacted Prompt Sent to Cloud")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(EmberTheme.badgeRedactedFG)
+
+                            Text(redacted)
+                                .font(.footnote.monospaced())
+                                .foregroundStyle(EmberTheme.text)
+                                .textSelection(.enabled)
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(EmberTheme.codeBG, in: RoundedRectangle(cornerRadius: 8))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .stroke(EmberTheme.border, lineWidth: 1)
+                                )
+
+                            if !mapping.isEmpty {
+                                Text("Placeholders Restored Locally (\(mapping.count))")
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(EmberTheme.textMuted)
-                                Text(redacted)
-                                    .font(.footnote.monospaced())
-                                    .foregroundStyle(EmberTheme.text)
-                                    .padding(10)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(EmberTheme.background, in: RoundedRectangle(cornerRadius: 8))
+                                    .foregroundStyle(EmberTheme.badgeRedactedFG)
+                                    .padding(.top, 2)
 
-                                if !mapping.isEmpty {
-                                    Text("Restored locally (\(mapping.count) placeholder\(mapping.count == 1 ? "" : "s")):")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(EmberTheme.textMuted)
-                                        .padding(.top, 4)
-
-                                    ForEach(mapping.keys.sorted(), id: \.self) { placeholder in
-                                        HStack {
-                                            Text(placeholder)
-                                                .font(.caption.monospaced().weight(.semibold))
-                                                .foregroundStyle(EmberTheme.badgeRedactedFG)
-                                            Image(systemName: "arrow.right")
-                                                .font(.caption2)
-                                                .foregroundStyle(EmberTheme.textMuted)
-                                            Text(mapping[placeholder] ?? "")
-                                                .font(.caption)
-                                                .foregroundStyle(EmberTheme.text)
-                                            Spacer()
-                                        }
+                                ForEach(mapping.keys.sorted(), id: \.self) { placeholder in
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Text(placeholder)
+                                            .font(.caption.monospaced().weight(.semibold))
+                                            .foregroundStyle(EmberTheme.badgeRedactedFG)
+                                        Image(systemName: "arrow.right")
+                                            .font(.caption2)
+                                            .foregroundStyle(EmberTheme.muted)
+                                        Text(mapping[placeholder] ?? "")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(EmberTheme.text)
+                                        Spacer()
                                     }
                                 }
                             }
                         }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(EmberTheme.badgeRedactedBG, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(EmberTheme.badgeRedactedBorder, lineWidth: 1)
+                        )
                     }
                 }
                 .padding(16)
             }
-            .background(EmberTheme.background)
+            .background(EmberTheme.canvas)
             .navigationTitle("Why this route?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                        .foregroundStyle(EmberTheme.accent)
                 }
             }
         }
@@ -120,15 +152,15 @@ struct WhySheetView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title)
-                .font(.subheadline.weight(.bold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(EmberTheme.text)
             content()
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(EmberTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+        .background(EmberTheme.paper, in: RoundedRectangle(cornerRadius: 12))
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
+            RoundedRectangle(cornerRadius: 12)
                 .stroke(EmberTheme.border, lineWidth: 1)
         )
     }
@@ -138,10 +170,10 @@ struct WhySheetView: View {
         HStack(alignment: .firstTextBaseline) {
             Text(label)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(EmberTheme.textMuted)
+                .foregroundStyle(EmberTheme.muted)
             Spacer()
             Text(value)
-                .font(monospace ? .caption.monospaced() : .caption)
+                .font(monospace ? .caption.monospaced() : .caption.weight(.semibold))
                 .foregroundStyle(EmberTheme.text)
                 .multilineTextAlignment(.trailing)
         }
