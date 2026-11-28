@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#c85a28" />
+    <title>Hearth — Ember Household Helper</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <img src="/icon.svg" alt="Ember" class="brand-icon" />
+          <div>
+            <h1>Hearth <span class="brand-sub">· Ember</span></h1>
+            <p class="brand-tagline">Private household helper with visible hybrid AI routing</p>
+          </div>
+        </div>
+
+        <div class="status-bar">
+          <button
+            id="on-device-chip"
+            class="status-chip status-chip--checking"
+            type="button"
+            aria-expanded="false"
+            title="Click for Chrome Built-in AI setup instructions"
+          >
+            <span class="dot"></span>
+            <span id="on-device-label">Checking on-device AI…</span>
+          </button>
+
+          <span id="offline-pill" class="status-pill status-pill--online" role="status">
+            <span class="dot"></span>
+            <span id="offline-label">Online</span>
+          </span>
+
+          <span id="sprite-pill" class="status-pill status-pill--muted" title="Sprite backend sync status">
+            <span class="dot"></span>
+            <span id="sprite-label">Sprite…</span>
+          </span>
+        </div>
+      </header>
+
+      <section id="on-device-hint" class="hint-banner hidden" aria-live="polite">
+        <div class="hint-banner__body">
+          <strong>On-device AI in Chrome:</strong>
+          <span id="on-device-hint-text">
+            Enable <code>chrome://flags</code> → <strong>"Gemma 4 for Built-in AI"</strong> (Chrome desktop ≥139) and restart Chrome.
+          </span>
+        </div>
+        <button id="dismiss-hint-btn" type="button" class="btn-ghost btn-sm">Dismiss</button>
+      </section>
+
+      <section id="config-banner" class="hint-banner hint-banner--warn hidden" aria-live="polite">
+        <div class="hint-banner__body">
+          <strong>Firebase not configured:</strong>
+          Copy <code>web/.env.example</code> to <code>web/.env</code> and add your <code>VITE_FIREBASE_*</code> values, then restart Vite.
+        </div>
+      </section>
+
+      <main class="workspace">
+        <!-- Left column: Ember Chat -->
+        <section class="chat-panel" aria-label="Chat with Ember">
+          <div id="chat-messages" class="chat-messages">
+            <article class="msg msg--ember">
+              <div class="msg__meta">
+                <span class="msg__sender">Ember</span>
+                <span class="badge badge--on-device">On device</span>
+              </div>
+              <div class="msg__body">
+                Hi! I’m Ember, your private household helper. Every message shows where it ran — private notes stay on your device, and complex private requests are redacted locally before reaching cloud Gemini.
+              </div>
+            </article>
+          </div>
+
+          <div class="sample-prompts" aria-label="Example prompts">
+            <button
+              type="button"
+              class="sample-chip"
+              data-prompt="Note our alarm code is 4829 and Mia's pediatrician is Dr. Sarah Lin."
+            >
+              Private note → On device
+            </button>
+            <button
+              type="button"
+              class="sample-chip"
+              data-prompt="Plan a budget for Dr. Sarah Lin's visit at 1205 Oak Ave (415-555-0123) costing $320 for asthma therapy."
+            >
+              Health budget → Redacted→Cloud
+            </button>
+            <button
+              type="button"
+              class="sample-chip"
+              data-prompt="Give me a 5-day vegetarian dinner plan with quick prep times."
+            >
+              Meal plan → Cloud
+            </button>
+            <button
+              type="button"
+              class="sample-chip"
+              data-prompt="Remind me to pack soccer cleats tonight."
+            >
+              Simple chore → Hybrid
+            </button>
+          </div>
+
+          <form id="chat-form" class="composer">
+            <div class="composer__controls">
+              <label class="toggle">
+                <input type="checkbox" id="keep-on-device-toggle" />
+                <span class="toggle__track"></span>
+                <span class="toggle__label">Keep on device</span>
+              </label>
+              <span id="route-preview" class="route-preview">Smart routing active</span>
+            </div>
+
+            <div class="composer__row">
+              <textarea
+                id="chat-input"
+                rows="2"
+                placeholder="Ask Ember about notes, reminders, meals, or household plans…"
+                required
+              ></textarea>
+              <button id="send-btn" type="submit" class="btn-primary">Send</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- Right column: Memory, Reminders, Timeline, Routing Log -->
+        <aside class="side-panel" aria-label="Household tools">
+          <nav class="tabs" role="tablist">
+            <button type="button" class="tab tab--active" role="tab" data-tab="memory" aria-selected="true">
+              Memory
+            </button>
+            <button type="button" class="tab" role="tab" data-tab="reminders" aria-selected="false">
+              Reminders
+            </button>
+            <button type="button" class="tab" role="tab" data-tab="timeline" aria-selected="false">
+              Timeline
+            </button>
+            <button type="button" class="tab" role="tab" data-tab="routing" aria-selected="false">
+              Routing Log
+            </button>
+          </nav>
+
+          <!-- Memory Tab -->
+          <div id="tab-memory" class="tab-pane tab-pane--active" role="tabpanel">
+            <form id="memory-form" class="card-form">
+              <div class="form-row">
+                <input id="mem-key" type="text" placeholder="Note key (e.g. wifi_guest)" required />
+                <input id="mem-tags" type="text" placeholder="Tags (comma-separated)" />
+              </div>
+              <textarea id="mem-value" rows="2" placeholder="Household fact or note…" required></textarea>
+              <div class="form-footer">
+                <label class="checkbox-label">
+                  <input id="mem-private" type="checkbox" />
+                  <span>Private (device only — never synced)</span>
+                </label>
+                <button type="submit" class="btn-secondary btn-sm">Save note</button>
+              </div>
+            </form>
+            <div id="memory-list" class="item-list"></div>
+          </div>
+
+          <!-- Reminders Tab -->
+          <div id="tab-reminders" class="tab-pane" role="tabpanel">
+            <form id="reminder-form" class="card-form">
+              <input id="rem-title" type="text" placeholder="Reminder title (e.g. Soccer pickup)" required />
+              <input id="rem-body" type="text" placeholder="Details (optional)" />
+              <div class="form-footer">
+                <input id="rem-due" type="datetime-local" required />
+                <button type="submit" class="btn-secondary btn-sm">Schedule</button>
+              </div>
+            </form>
+            <div id="reminders-list" class="item-list"></div>
+          </div>
+
+          <!-- Timeline Tab -->
+          <div id="tab-timeline" class="tab-pane" role="tabpanel">
+            <div class="pane-header">
+              <span class="pane-caption">Checkpointed writes on Sprite</span>
+              <button id="refresh-timeline-btn" type="button" class="btn-ghost btn-sm">Refresh</button>
+            </div>
+            <div id="timeline-list" class="item-list"></div>
+          </div>
+
+          <!-- Routing Log Tab -->
+          <div id="tab-routing" class="tab-pane" role="tabpanel">
+            <div class="pane-header">
+              <span class="pane-caption">Hybrid routing telemetry</span>
+              <button id="refresh-routing-btn" type="button" class="btn-ghost btn-sm">Refresh</button>
+            </div>
+            <div id="routing-stats" class="stats-grid"></div>
+          </div>
+        </aside>
+      </main>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

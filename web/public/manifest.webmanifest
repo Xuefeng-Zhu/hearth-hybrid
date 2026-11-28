@@ -1,0 +1,17 @@
+{
+  "name": "Hearth Hybrid — Ember",
+  "short_name": "Hearth",
+  "description": "Private household helper that routes each thought between on-device AI and cloud Gemini.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#faf6f0",
+  "theme_color": "#c85a28",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
