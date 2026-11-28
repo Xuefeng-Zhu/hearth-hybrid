@@ -9,8 +9,8 @@ import com.google.firebase.ai.ondevice.FirebaseAIOnDevice // VERIFY: package in 
 import com.google.firebase.ai.ondevice.OnDeviceModelStatus // VERIFY: package in firebase-ai-ondevice:16.0.0-beta08
 import com.google.firebase.ai.type.GenerateContentResponse
 import com.google.firebase.ai.type.GenerativeBackend
-import com.google.firebase.ai.type.InferenceMode
-import com.google.firebase.ai.type.OnDeviceConfig
+import com.google.firebase.ai.InferenceMode
+import com.google.firebase.ai.OnDeviceConfig
 import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.content
 import kotlinx.coroutines.flow.Flow
@@ -106,7 +106,6 @@ class FirebaseHybridAiClient(
         )
     }
 
-    @OptIn(PublicPreviewAPI::class)
     @OptIn(PublicPreviewAPI::class)
     override suspend fun checkOnDeviceStatus(): OnDeviceStatus {
         return try {
