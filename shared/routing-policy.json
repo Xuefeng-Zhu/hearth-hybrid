@@ -1,0 +1,91 @@
+{
+  "version": "1.0.0",
+  "description": "Shared smart-routing policy for Hearth Hybrid (Web, Android, iOS). Evaluate rules top-to-bottom; first match wins.",
+  "routes": {
+    "local": {
+      "inference_mode": "ONLY_ON_DEVICE",
+      "default_badge": "On device"
+    },
+    "hybrid": {
+      "inference_mode": "PREFER_ON_DEVICE",
+      "default_badge": "On device"
+    },
+    "cloud": {
+      "inference_mode": "PREFER_IN_CLOUD",
+      "default_badge": "Cloud"
+    },
+    "redact_then_cloud": {
+      "inference_mode": "LOCAL_REDACT_THEN_CLOUD",
+      "default_badge": "Redacted → Cloud"
+    }
+  },
+  "badges": {
+    "on_device": "On device",
+    "cloud": "Cloud",
+    "redacted_cloud": "Redacted → Cloud",
+    "offline_fallback": "Offline fallback"
+  },
+  "rules": [
+    {
+      "id": "user_keep_on_device",
+      "description": "User toggled 'Keep on device' override; always stay on device.",
+      "when": {
+        "keepOnDevice": true
+      },
+      "route": "local",
+      "badge": "On device",
+      "reason": "You selected Keep on device."
+    },
+    {
+      "id": "offline_fallback",
+      "description": "Device is offline; run locally without network.",
+      "when": {
+        "online": false
+      },
+      "route": "local",
+      "badge": "Offline fallback",
+      "reason": "Device is offline; running on device."
+    },
+    {
+      "id": "sensitive_low_local",
+      "description": "Private or sensitive request with low complexity stays strictly on device.",
+      "when": {
+        "classifier.sensitive": true,
+        "classifier.complexity": "low"
+      },
+      "route": "local",
+      "badge": "On device",
+      "reason": "Contains private details and can be handled on device."
+    },
+    {
+      "id": "sensitive_high_redact_cloud",
+      "description": "Private or sensitive request with high complexity is redacted on device before calling cloud, then placeholders are restored locally.",
+      "when": {
+        "classifier.sensitive": true,
+        "classifier.complexity": "high"
+      },
+      "route": "redact_then_cloud",
+      "badge": "Redacted → Cloud",
+      "reason": "Complex private request: redacted on device before cloud inference."
+    },
+    {
+      "id": "low_complexity_hybrid",
+      "description": "Non-sensitive, low-complexity request that does not need fresh world knowledge prefers on-device via hybrid mode.",
+      "when": {
+        "classifier.complexity": "low",
+        "classifier.needs_world_knowledge": false
+      },
+      "route": "hybrid",
+      "badge": "On device",
+      "reason": "Simple non-private request; prefers on-device model."
+    },
+    {
+      "id": "default_cloud",
+      "description": "All other non-sensitive requests (high complexity or needing world knowledge) run in cloud.",
+      "when": {},
+      "route": "cloud",
+      "badge": "Cloud",
+      "reason": "Complex or world-knowledge request; running in cloud."
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "version": "1.0.0",
+  "spec": "redaction.md",
+  "vectors": [
+    {
+      "id": "r01_email_and_phone",
+      "description": "Redacts email and phone number",
+      "input": "Email maya.chen@example.com or call (415) 555-0199 about soccer.",
+      "expected_redacted": "Email [EMAIL_1] or call [PHONE_1] about soccer.",
+      "expected_mapping": {
+        "[EMAIL_1]": "maya.chen@example.com",
+        "[PHONE_1]": "(415) 555-0199"
+      }
+    },
+    {
+      "id": "r02_street_address",
+      "description": "Redacts street address",
+      "input": "Drop off the package at 742 Evergreen Terrace before 5pm.",
+      "expected_redacted": "Drop off the package at [ADDRESS_1] before 5pm.",
+      "expected_mapping": {
+        "[ADDRESS_1]": "742 Evergreen Terrace"
+      }
+    },
+    {
+      "id": "r03_money_amounts",
+      "description": "Redacts multiple money amounts",
+      "input": "Our daycare bill is $1,250.00 and groceries were $185.",
+      "expected_redacted": "Our daycare bill is [MONEY_1] and groceries were [MONEY_2].",
+      "expected_mapping": {
+        "[MONEY_1]": "$1,250.00",
+        "[MONEY_2]": "$185"
+      }
+    },
+    {
+      "id": "r04_health_terms",
+      "description": "Redacts health conditions and medications",
+      "input": "Pack the albuterol inhaler for asthma and an EpiPen for peanut allergy.",
+      "expected_redacted": "Pack the [HEALTH_1] [HEALTH_2] for [HEALTH_3] and an [HEALTH_4] for [HEALTH_5].",
+      "expected_mapping": {
+        "[HEALTH_1]": "albuterol",
+        "[HEALTH_2]": "inhaler",
+        "[HEALTH_3]": "asthma",
+        "[HEALTH_4]": "EpiPen",
+        "[HEALTH_5]": "peanut allergy"
+      }
+    },
+    {
+      "id": "r05_person_title_and_full_name",
+      "description": "Redacts titled person and full name",
+      "input": "Schedule a checkup with Dr. Sarah Lin for Maya Chen next week.",
+      "expected_redacted": "Schedule a checkup with [PERSON_1] for [PERSON_2] next week.",
+      "expected_mapping": {
+        "[PERSON_1]": "Dr. Sarah Lin",
+        "[PERSON_2]": "Maya Chen"
+      }
+    },
+    {
+      "id": "r06_repeated_entity_same_placeholder",
+      "description": "Repeated entity reuses the same placeholder index",
+      "input": "Ask Maya Chen if Maya Chen can pay $45 to maya.chen@example.com.",
+      "expected_redacted": "Ask [PERSON_1] if [PERSON_1] can pay [MONEY_1] to [EMAIL_1].",
+      "expected_mapping": {
+        "[EMAIL_1]": "maya.chen@example.com",
+        "[MONEY_1]": "$45",
+        "[PERSON_1]": "Maya Chen"
+      }
+    },
+    {
+      "id": "r07_mixed_complex_household_prompt",
+      "description": "Complex prompt with person, health, money, phone, and address",
+      "input": "Plan a budget for Dr. Sarah Lin's visit at 1205 Oak Ave (415-555-0123) costing $320 for asthma therapy.",
+      "expected_redacted": "Plan a budget for [PERSON_1]'s visit at [ADDRESS_1] ([PHONE_1]) costing [MONEY_1] for [HEALTH_1] [HEALTH_2].",
+      "expected_mapping": {
+        "[PHONE_1]": "415-555-0123",
+        "[ADDRESS_1]": "1205 Oak Ave",
+        "[MONEY_1]": "$320",
+        "[HEALTH_1]": "asthma",
+        "[HEALTH_2]": "therapy",
+        "[PERSON_1]": "Dr. Sarah Lin"
+      }
+    },
+    {
+      "id": "r08_non_sensitive_passthrough",
+      "description": "Non-sensitive text passes through unchanged",
+      "input": "Give me a 5-day vegetarian dinner plan with quick prep times.",
+      "expected_redacted": "Give me a 5-day vegetarian dinner plan with quick prep times.",
+      "expected_mapping": {}
+    }
+  ]
+}
