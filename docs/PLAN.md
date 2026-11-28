@@ -1,6 +1,6 @@
 # Hearth Hybrid: plan (#BuildHybridAI 2026)
 
-Updated 2026-11-27 16:45 PST. Deadline **Mon 2026-11-30 2:00 PM PST** (fixed; later commits aren't evaluated).
+Updated 2026-11-27 16:52 PST. Deadline **Mon 2026-11-30 2:00 PM PST** (fixed; later commits aren't evaluated).
 
 ## Decision (Frank, 2026-11-27 16:30 to 16:33 PST)
 - Build **all three clients**: Chrome web, native Android (Gemini Nano 4), native iOS (Apple Foundation Models).
@@ -72,8 +72,8 @@ docs/     architecture.md, demo-script.md, devpost.md, disclosure.md
 
 ## Schedule (PST)
 - **Fri 11/27 evening**: repo + shared spec + Sprite server with tests; web client with router (cloud path testable in sandbox). Frank: confirm devices + Firebase project.
-- **Sat 11/28**: Android app (agy). Frank builds on his Mac and Android phone; we fix from his build logs. Web polish + on-device test in Frank's Chrome.
-- **Sun 11/29**: iOS app (agy). Frank builds in Xcode on an Apple Intelligence iPhone. Deploy Sprite. Push notifications end to end on at least one platform.
+- **Sat 11/28**: Chrome web finished + on-device test in Frank's Chrome (Gemma 4 flag); iOS app (agy) starts. Frank builds in Xcode on his iPhone 17 (Apple Intelligence on).
+- **Sun 11/29**: iOS finished; Android app (agy) last. No Pixel: test on Android Device Streaming (Firebase, ~30 free min/month; Nano availability on streamed devices unverified), else cloud fallback. Deploy Sprite (with OK).
 - **Mon 11/30 by 11:00**: record demo (3 platforms, route badges, offline flip, redaction), README, Devpost text, disclosure. **Submit before 1:00 PM** (1 h buffer), only with Frank's OK.
 
 Cut order if late: iOS push → Android push → Timeline undo on mobile → web PWA install. Never cut: router + badges on all three.
@@ -104,7 +104,8 @@ Local commits only. No push, deploy, Sprite creation, Firebase project creation,
 ## Status
 - [x] PLAN.md (this file)
 - [ ] Frank: devices list, Firebase project choice, repo created
-- [ ] shared spec + server
+  - 2026-11-27 16:37: latest Xcode; NO Pixel (Android on-device can't be demoed unless a Galaxy S26-class device appears) -> proposed order Chrome, iOS, then Android last. Firebase on his own Google account OK'd; which account pending. React Native rejected (no on-device path).
+- [x] shared spec + server (2026-11-27 16:51, 22 router vectors, 6 tests OK, no model imports)
 - [ ] web
 - [ ] android
 - [ ] ios
