@@ -20,7 +20,7 @@ struct MemoryView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                topBar
+                HearthTopBar(title: "Memory", viewModel: viewModel)
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
@@ -36,58 +36,46 @@ struct MemoryView: View {
                 }
             }
             .background(EmberTheme.canvas)
+            .navigationTitle("Memory")
             .toolbar(.hidden, for: .navigationBar)
         }
     }
 
     // MARK: - Header & Section Intro
 
-    private var topBar: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Memory")
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(EmberTheme.text)
-                Spacer()
-                Button {
-                    Task { await viewModel.refreshSprite() }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.caption.weight(.semibold))
-                        Text("Refresh")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(EmberTheme.accentLight, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(EmberTheme.secondaryButtonBorder, lineWidth: 1)
-                    )
-                    .foregroundStyle(EmberTheme.actionText)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(EmberTheme.paper)
-
-            Rectangle()
-                .fill(EmberTheme.border)
-                .frame(height: 1)
-        }
-    }
-
     private var sectionIntro: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Memory")
-                .font(.system(size: 28, weight: .medium, design: .serif))
-                .tracking(-0.6)
-                .foregroundStyle(EmberTheme.text)
-            Text("Keep household facts synced across devices, or mark sensitive notes private so they never leave this device.")
-                .font(.subheadline)
-                .foregroundStyle(EmberTheme.muted)
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("What Hearth knows about you")
+                    .font(.system(size: 26, weight: .medium, design: .serif))
+                    .tracking(-0.5)
+                    .foregroundStyle(EmberTheme.text)
+                Text("Keep household facts synced across devices, or mark sensitive notes private so they never leave this device.")
+                    .font(.subheadline)
+                    .foregroundStyle(EmberTheme.muted)
+            }
+
+            Spacer(minLength: 0)
+
+            Button {
+                Task { await viewModel.refreshSprite() }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.caption.weight(.semibold))
+                    Text("Refresh")
+                        .font(.caption.weight(.semibold))
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(EmberTheme.paper, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(EmberTheme.controlBorder, lineWidth: 1)
+                )
+                .foregroundStyle(EmberTheme.accent)
+            }
+            .buttonStyle(.plain)
         }
     }
 

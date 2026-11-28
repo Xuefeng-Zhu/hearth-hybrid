@@ -13,7 +13,7 @@ struct ActivityView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                topBar
+                HearthTopBar(title: "Timeline", viewModel: viewModel)
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
@@ -28,62 +28,50 @@ struct ActivityView: View {
                 }
             }
             .background(EmberTheme.canvas)
+            .navigationTitle("Timeline")
             .toolbar(.hidden, for: .navigationBar)
         }
     }
 
     // MARK: - Header & Section Intro
 
-    private var topBar: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Activity")
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(EmberTheme.text)
-                Spacer()
-                Button {
-                    Task { await viewModel.refreshSprite() }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.caption.weight(.semibold))
-                        Text("Refresh")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(EmberTheme.accentLight, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(EmberTheme.secondaryButtonBorder, lineWidth: 1)
-                    )
-                    .foregroundStyle(EmberTheme.actionText)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(EmberTheme.paper)
-
-            Rectangle()
-                .fill(EmberTheme.border)
-                .frame(height: 1)
-        }
-    }
-
     private var sectionIntro: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Timeline & Routing Log")
-                .font(.system(size: 28, weight: .medium, design: .serif))
-                .tracking(-0.6)
-                .foregroundStyle(EmberTheme.text)
-            Text(
-                viewModel.remoteStats != nil
-                    ? "Checkpointed writes on Sprite and visible hybrid routing telemetry."
-                    : "Local session routing telemetry — connect Sprite to sync checkpoints."
-            )
-            .font(.subheadline)
-            .foregroundStyle(EmberTheme.muted)
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Timeline")
+                    .font(.system(size: 28, weight: .medium, design: .serif))
+                    .tracking(-0.6)
+                    .foregroundStyle(EmberTheme.text)
+                Text(
+                    viewModel.remoteStats != nil
+                        ? "Checkpointed writes on Sprite and visible hybrid routing telemetry."
+                        : "Local session routing telemetry — connect Sprite to sync checkpoints."
+                )
+                .font(.subheadline)
+                .foregroundStyle(EmberTheme.muted)
+            }
+
+            Spacer(minLength: 0)
+
+            Button {
+                Task { await viewModel.refreshSprite() }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.caption.weight(.semibold))
+                    Text("Refresh")
+                        .font(.caption.weight(.semibold))
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(EmberTheme.paper, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(EmberTheme.controlBorder, lineWidth: 1)
+                )
+                .foregroundStyle(EmberTheme.accent)
+            }
+            .buttonStyle(.plain)
         }
     }
 

@@ -1,18 +1,41 @@
 import SwiftUI
 import UIKit
 
-/// Hearth Chat screen matching `web/index.html`, `web/src/style.css`, and Android's `ChatScreen.kt`:
-/// top status pills, Ember mascot thread header, serif empty welcome state, mascot-paired paper reply cards,
-/// SF Symbol suggestion chips, and rounded plum composer card.
+private enum FeedbackVote: String, Sendable, Equatable {
+    case up
+    case down
+}
+
+/// Hearth Chat screen matching `ChatScreen.kt`, `h2.png`, and `mobile-stop.png`:
+/// top status bar, "Main" thread header with Ember mascot + "Listening"/"Thinking" + search button,
+/// plum right-aligned user bubbles, mascot-paired paper assistant bubbles with subtle route/Why?/latency row,
+/// reply actions toolbar (copy, retry, thumbs up/down, timestamp), horizontal Keep-on-device + suggestion chips,
+/// and Hearth composer card (disabled paperclip, vertical TextField, disabled mic, plum arrow.up send).
 struct ChatView: View {
     @Bindable var viewModel: HearthViewModel
     @FocusState private var isComposerFocused: Bool
 
+    @State private var showSearch: Bool = false
+    @State private var searchQuery: String = ""
+    @State private var messageTimestamps: [UUID: Date] = [:]
+    @State private var votesByMessage: [UUID: FeedbackVote] = [:]
+    @State private var copiedMessageID: UUID?
+
     /// Filter out the ViewModel's seeded placeholder greeting so the Hearth empty welcome state
-    /// displays cleanly until the user sends a prompt (matching `ChatScreen.kt`).
+    /// displays cleanly until a real user turn or assistant reply exists (matching `ChatScreen.kt`).
     private var conversationMessages: [ChatMessage] {
         viewModel.messages.filter {
             $0.sender == .user || $0.whyDetails != nil || $0.sender == .error
+        }
+    }
+
+    private var visibleMessages: [ChatMessage] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard showSearch, !query.isEmpty else {
+            return conversationMessages
+        }
+        return conversationMessages.filter {
+            $0.text.localizedCaseInsensitiveContains(query)
         }
     }
 
@@ -30,32 +53,15 @@ struct ChatView: View {
         }
     }
 
-    private var headerStatusSubtitle: String {
-        if viewModel.isSending {
-            return "Thinking · Private household helper"
-        } else if conversationMessages.last?.sender == .error {
-            return "Needs attention · Private household helper"
-        } else {
-            return "Ready · Private household helper"
-        }
+    private var canSend: Bool {
+        !viewModel.isSending
+            && !viewModel.draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                topHeaderBar
-
-                if viewModel.showAvailabilityHint {
-                    availabilityHintBanner
-                        .padding(.horizontal, 14)
-                        .padding(.top, 10)
-                }
-
-                if !viewModel.isFirebaseConfigured {
-                    firebaseConfigBanner
-                        .padding(.horizontal, 14)
-                        .padding(.top, 10)
-                }
+                HearthTopBar(title: "Chat", viewModel: viewModel)
 
                 threadHeader
 
@@ -65,11 +71,18 @@ struct ChatView: View {
                     transcriptView
                 }
 
-                samplePromptsStrip
+                chipsStrip
                 composerCard
             }
             .background(EmberTheme.canvas)
+            .navigationTitle("Chat")
             .toolbar(.hidden, for: .navigationBar)
+            .onAppear {
+                recordMissingTimestamps(in: viewModel.messages)
+            }
+            .onChange(of: viewModel.messages) { _, updated in
+                recordMissingTimestamps(in: updated)
+            }
             .sheet(item: $viewModel.selectedWhy) { details in
                 WhySheetView(details: details)
                     .presentationDetents([.medium, .large])
@@ -77,193 +90,104 @@ struct ChatView: View {
         }
     }
 
-    // MARK: - Top Header & Status Chips
-
-    private var topHeaderBar: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Text("Chat")
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(EmberTheme.text)
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        Button {
-                            withAnimation(.easeOut(duration: 0.18)) {
-                                viewModel.showAvailabilityHint.toggle()
-                            }
-                        } label: {
-                            statusPill(
-                                label: viewModel.onDeviceAvailability.chipLabel,
-                                dotColor: viewModel.onDeviceAvailability.isAvailable
-                                    ? EmberTheme.badgeDeviceFG
-                                    : EmberTheme.badgeRedactedFG,
-                                background: viewModel.onDeviceAvailability.isAvailable
-                                    ? EmberTheme.badgeDeviceBG
-                                    : EmberTheme.badgeRedactedBG,
-                                foreground: viewModel.onDeviceAvailability.isAvailable
-                                    ? EmberTheme.badgeDeviceFG
-                                    : EmberTheme.badgeRedactedFG,
-                                border: viewModel.onDeviceAvailability.isAvailable
-                                    ? EmberTheme.badgeDeviceBorder
-                                    : EmberTheme.badgeRedactedBorder
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        statusPill(
-                            label: viewModel.isOnline ? "Online" : "Offline",
-                            dotColor: viewModel.isOnline ? EmberTheme.badgeDeviceFG : EmberTheme.errorFG,
-                            background: viewModel.isOnline ? EmberTheme.badgeDeviceBG : EmberTheme.errorBG,
-                            foreground: viewModel.isOnline ? EmberTheme.badgeDeviceFG : EmberTheme.errorFG,
-                            border: viewModel.isOnline ? EmberTheme.badgeDeviceBorder : EmberTheme.errorBorder
-                        )
-
-                        Button {
-                            Task { await viewModel.refreshSprite() }
-                        } label: {
-                            statusPill(
-                                label: viewModel.spriteOnline ? "Sprite" : "Sprite offline",
-                                dotColor: viewModel.spriteOnline ? EmberTheme.badgeDeviceFG : EmberTheme.muted,
-                                background: viewModel.spriteOnline ? EmberTheme.badgeDeviceBG : EmberTheme.panelMuted,
-                                foreground: viewModel.spriteOnline ? EmberTheme.badgeDeviceFG : EmberTheme.muted,
-                                border: viewModel.spriteOnline ? EmberTheme.badgeDeviceBorder : EmberTheme.border
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(EmberTheme.paper)
-
-            Rectangle()
-                .fill(EmberTheme.border)
-                .frame(height: 1)
-        }
-    }
-
-    @ViewBuilder
-    private func statusPill(
-        label: String,
-        dotColor: Color,
-        background: Color,
-        foreground: Color,
-        border: Color
-    ) -> some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(dotColor)
-                .frame(width: 7, height: 7)
-            Text(label)
-                .font(.caption2.weight(.semibold))
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(background, in: Capsule())
-        .overlay(Capsule().stroke(border, lineWidth: 1))
-        .foregroundStyle(foreground)
-    }
-
-    private var availabilityHintBanner: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "apple.intelligence")
-                    .foregroundStyle(EmberTheme.warnFG)
-                Text(viewModel.onDeviceAvailability.hintMessage)
-                    .font(.caption)
-                    .foregroundStyle(EmberTheme.warnFG)
-                Spacer(minLength: 4)
-                Button {
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        viewModel.showAvailabilityHint = false
-                    }
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(EmberTheme.warnFG)
-                }
-                .buttonStyle(.plain)
-            }
-            HStack(spacing: 12) {
-                if !viewModel.onDeviceAvailability.isAvailable,
-                   let settingsURL = URL(string: UIApplication.openSettingsURLString)
-                {
-                    Button("Open Settings") {
-                        UIApplication.shared.open(settingsURL)
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(EmberTheme.accent)
-                }
-                Button("Re-check") {
-                    Task { await viewModel.refreshAvailability() }
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(EmberTheme.warnFG)
-            }
-        }
-        .padding(12)
-        .background(EmberTheme.warnBG, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(EmberTheme.warnBorder, lineWidth: 1)
-        )
-    }
-
-    private var firebaseConfigBanner: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(EmberTheme.errorFG)
-            Text("Firebase not configured: add GoogleService-Info.plist to ios/HearthHybrid/ and rebuild in Xcode.")
-                .font(.caption)
-                .foregroundStyle(EmberTheme.errorFG)
-            Spacer(minLength: 0)
-        }
-        .padding(12)
-        .background(EmberTheme.errorBG, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(EmberTheme.errorBorder, lineWidth: 1)
-        )
-    }
-
-    // MARK: - Ember Thread Header ("Ember · Ready · Private household helper")
+    // MARK: - Thread Header ("Main" + "Listening"/"Thinking" + Search Button)
 
     private var threadHeader: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                EmberMascotView(pose: headerPose)
-                    .frame(width: 46)
+                EmberMascotView(pose: headerPose, showGlow: true)
+                    .frame(width: 40, height: 40)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Ember")
-                        .font(.subheadline.weight(.semibold))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Main")
+                        .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(EmberTheme.text)
-                    Text(headerStatusSubtitle)
+                    Text(viewModel.isSending ? "Thinking" : "Listening")
                         .font(.caption)
                         .foregroundStyle(EmberTheme.avatarCaption)
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Ember · \(headerStatusSubtitle)")
+                .accessibilityLabel("Main · \(viewModel.isSending ? "Thinking" : "Listening")")
 
-                Spacer()
+                Spacer(minLength: 8)
 
-                if viewModel.isSending {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(EmberTheme.activityDot)
-                            .frame(width: 7, height: 7)
-                        Text("Thinking")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(EmberTheme.accent)
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        showSearch.toggle()
+                        if !showSearch {
+                            searchQuery = ""
+                        }
                     }
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(showSearch ? EmberTheme.accent : EmberTheme.text)
+                        .frame(width: 40, height: 40)
+                        .background(
+                            showSearch ? EmberTheme.accentLight : EmberTheme.paper,
+                            in: RoundedRectangle(cornerRadius: 10)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(
+                                    showSearch ? EmberTheme.focus : EmberTheme.fieldEdge,
+                                    lineWidth: 1
+                                )
+                        )
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Search messages")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+
+            if showSearch {
+                HStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 14))
+                            .foregroundStyle(EmberTheme.muted)
+
+                        TextField("Find in Main…", text: $searchQuery)
+                            .font(.subheadline)
+                            .foregroundStyle(EmberTheme.text)
+                            .tint(EmberTheme.accent)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(EmberTheme.fieldSurface, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(EmberTheme.fieldEdge, lineWidth: 1)
+                    )
+
+                    if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("\(visibleMessages.count)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(EmberTheme.muted)
+                    }
+
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            showSearch = false
+                            searchQuery = ""
+                        }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(EmberTheme.muted)
+                            .frame(width: 34, height: 34)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close search")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(EmberTheme.paper)
+            }
 
             Rectangle()
                 .fill(EmberTheme.border)
@@ -280,13 +204,13 @@ struct ChatView: View {
                 colors: [EmberTheme.faceGlow, .clear],
                 center: .center,
                 startRadius: 0,
-                endRadius: 230
+                endRadius: 240
             )
             .allowsHitTesting(false)
 
             VStack(spacing: 10) {
-                EmberMascotView(pose: .idle)
-                    .frame(width: 112)
+                EmberMascotView(pose: .idle, showGlow: true)
+                    .frame(width: 88, height: 88)
 
                 Text("What’s on your mind?")
                     .font(.system(size: 32, weight: .medium, design: .serif))
@@ -294,12 +218,12 @@ struct ChatView: View {
                     .foregroundStyle(EmberTheme.text)
                     .multilineTextAlignment(.center)
 
-                Text("Private notes stay on your device, and complex private requests are redacted locally before reaching cloud Gemini.")
+                Text("Make a plan, recall a household detail, or jot down a private note that stays on this device.")
                     .font(.subheadline)
                     .foregroundStyle(EmberTheme.muted)
                     .multilineTextAlignment(.center)
                     .lineSpacing(2)
-                    .frame(maxWidth: 360)
+                    .frame(maxWidth: 340)
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 16)
@@ -316,8 +240,8 @@ struct ChatView: View {
     private var transcriptView: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 14) {
-                    ForEach(conversationMessages) { message in
+                LazyVStack(spacing: 16) {
+                    ForEach(visibleMessages) { message in
                         messageRow(message)
                             .id(message.id)
                     }
@@ -327,15 +251,19 @@ struct ChatView: View {
                             .id("ember-thinking")
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 14)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 16)
             }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: conversationMessages.count) { _, _ in
-                scrollToBottom(proxy: proxy)
+                if !showSearch || searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    scrollToBottom(proxy: proxy)
+                }
             }
             .onChange(of: viewModel.isSending) { _, _ in
-                scrollToBottom(proxy: proxy)
+                if !showSearch || searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    scrollToBottom(proxy: proxy)
+                }
             }
         }
     }
@@ -345,7 +273,7 @@ struct ChatView: View {
             withAnimation(.easeOut(duration: 0.2)) {
                 proxy.scrollTo("ember-thinking", anchor: .bottom)
             }
-        } else if let lastID = conversationMessages.last?.id {
+        } else if let lastID = visibleMessages.last?.id {
             withAnimation(.easeOut(duration: 0.2)) {
                 proxy.scrollTo(lastID, anchor: .bottom)
             }
@@ -358,48 +286,79 @@ struct ChatView: View {
             HStack {
                 Spacer(minLength: 48)
                 Text(message.text)
-                    .font(.body)
+                    .font(.system(size: 16))
+                    .lineSpacing(3)
                     .foregroundStyle(EmberTheme.text)
                     .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 11)
                     .background(
                         EmberTheme.accentLight,
                         in: UnevenRoundedRectangle(
-                            topLeadingRadius: 14,
-                            bottomLeadingRadius: 14,
+                            topLeadingRadius: 16,
+                            bottomLeadingRadius: 16,
                             bottomTrailingRadius: 4,
-                            topTrailingRadius: 14
+                            topTrailingRadius: 16
                         )
                     )
             }
         } else {
-            let isError = message.sender == .error
-            let cardBG = isError ? EmberTheme.errorBG : EmberTheme.paper
-            let cardBorder = isError ? EmberTheme.errorBorder : EmberTheme.border
-            let bodyColor = isError ? EmberTheme.errorFG : EmberTheme.text
+            assistantBubbleRow(message)
+        }
+    }
 
-            HStack(alignment: .top, spacing: 10) {
-                EmberMascotView(
-                    pose: isError ? .concerned : .idle,
-                    showGlow: false
+    @ViewBuilder
+    private func assistantBubbleRow(_ message: ChatMessage) -> some View {
+        let isError = message.sender == .error
+        let cardBG = isError ? EmberTheme.errorBG : EmberTheme.paper
+        let cardBorder = isError ? EmberTheme.errorBorder : EmberTheme.border
+        let bodyColor = isError ? EmberTheme.errorFG : EmberTheme.text
+        let precedingPrompt = precedingUserPrompt(for: message)
+        let isCopied = copiedMessageID == message.id
+        let vote = votesByMessage[message.id]
+        let timestampLabel = formatTimestamp(messageTimestamps[message.id] ?? Date())
+
+        HStack(alignment: .top, spacing: 8) {
+            EmberMascotView(
+                pose: isError ? .concerned : .idle,
+                showGlow: true
+            )
+            .frame(width: 30, height: 30)
+            .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 5) {
+                // Paper bubble card with 1pt border
+                Group {
+                    if message.sender == .ember {
+                        MarkdownText(text: message.text)
+                    } else {
+                        Text(message.text)
+                    }
+                }
+                .font(.system(size: 16))
+                .lineSpacing(4)
+                .foregroundStyle(bodyColor)
+                .textSelection(.enabled)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(cardBG, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .stroke(cardBorder, lineWidth: 1)
                 )
-                .frame(width: 36)
-                .padding(.top, 2)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Text("Ember")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(isError ? EmberTheme.errorFG : EmberTheme.text)
-
+                // Subtle route badge + Why? + latency row
+                if message.badge != nil || message.whyDetails != nil {
+                    HStack(spacing: 6) {
                         if let badge = message.badge {
                             let badgeView = RouteBadgeView(
                                 label: badge,
                                 style: RouteBadgeView.Style(
                                     actualSide: message.actualSide,
                                     badge: badge
-                                )
+                                ),
+                                compact: true
                             )
                             if let why = message.whyDetails {
                                 Button {
@@ -417,63 +376,128 @@ struct ChatView: View {
                             Button("Why?") {
                                 viewModel.selectedWhy = why
                             }
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(EmberTheme.muted)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(EmberTheme.accent)
                             .underline()
                             .buttonStyle(.plain)
 
-                            Text("\(why.latencyMs)ms")
-                                .font(.caption2.monospacedDigit())
+                            Text("· \(why.latencyMs)ms")
+                                .font(.system(size: 11).monospacedDigit())
                                 .foregroundStyle(EmberTheme.muted)
                         }
 
                         Spacer(minLength: 0)
                     }
-
-                    if message.sender == .ember {
-                        MarkdownText(text: message.text)
-                            .font(.body)
-                            .lineSpacing(3)
-                            .foregroundStyle(bodyColor)
-                            .textSelection(.enabled)
-                    } else {
-                        Text(message.text)
-                            .font(.body)
-                            .lineSpacing(3)
-                            .foregroundStyle(bodyColor)
-                            .textSelection(.enabled)
-                    }
+                    .padding(.leading, 2)
+                    .padding(.top, 1)
                 }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(cardBG, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(cardBorder, lineWidth: 1)
-                )
+
+                // Actions row under assistant reply (copy, retry, thumbs up/down) + time on right
+                HStack(spacing: 2) {
+                    toolbarActionButton(
+                        systemImage: isCopied ? "checkmark" : "doc.on.doc",
+                        label: "Copy reply",
+                        isActive: isCopied,
+                        isEnabled: true
+                    ) {
+                        UIPasteboard.general.string = message.text
+                        copiedMessageID = message.id
+                        let targetID = message.id
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(1600))
+                            if copiedMessageID == targetID {
+                                copiedMessageID = nil
+                            }
+                        }
+                    }
+
+                    toolbarActionButton(
+                        systemImage: "arrow.counterclockwise",
+                        label: "Retry prompt",
+                        isActive: false,
+                        isEnabled: precedingPrompt != nil && !viewModel.isSending
+                    ) {
+                        guard let prompt = precedingPrompt, !viewModel.isSending else { return }
+                        viewModel.draftPrompt = prompt
+                        Task { await viewModel.sendPrompt() }
+                    }
+
+                    toolbarActionButton(
+                        systemImage: vote == .up ? "hand.thumbsup.fill" : "hand.thumbsup",
+                        label: "Helpful",
+                        isActive: vote == .up,
+                        isEnabled: true
+                    ) {
+                        votesByMessage[message.id] = (vote == .up) ? nil : .up
+                    }
+
+                    toolbarActionButton(
+                        systemImage: vote == .down ? "hand.thumbsdown.fill" : "hand.thumbsdown",
+                        label: "Unhelpful",
+                        isActive: vote == .down,
+                        isEnabled: true
+                    ) {
+                        votesByMessage[message.id] = (vote == .down) ? nil : .down
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Text(timestampLabel)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(EmberTheme.muted)
+                        .padding(.trailing, 2)
+                }
             }
         }
     }
 
+    @ViewBuilder
+    private func toolbarActionButton(
+        systemImage: String,
+        label: String,
+        isActive: Bool,
+        isEnabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(
+                    !isEnabled
+                        ? EmberTheme.muted.opacity(0.4)
+                        : (isActive ? EmberTheme.accent : EmberTheme.muted)
+                )
+                .frame(width: 32, height: 32)
+                .background(
+                    isActive ? EmberTheme.accentLight : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 8)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .accessibilityLabel(label)
+    }
+
     private var thinkingRow: some View {
-        HStack(alignment: .top, spacing: 10) {
-            EmberMascotView(pose: .thinking, showGlow: false)
-                .frame(width: 36)
+        HStack(alignment: .top, spacing: 8) {
+            EmberMascotView(pose: .thinking, showGlow: true)
+                .frame(width: 30, height: 30)
                 .padding(.top, 2)
 
             HStack(spacing: 10) {
                 ProgressView()
                     .controlSize(.small)
                     .tint(EmberTheme.accent)
-                Text("Ember is routing and thinking…")
+                Text("Thinking…")
                     .font(.subheadline)
                     .foregroundStyle(EmberTheme.muted)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 15)
             .padding(.vertical, 12)
-            .background(EmberTheme.paper, in: RoundedRectangle(cornerRadius: 12))
+            .background(EmberTheme.paper, in: RoundedRectangle(cornerRadius: 14))
             .overlay(
-                RoundedRectangle(cornerRadius: 12)
+                RoundedRectangle(cornerRadius: 14)
                     .stroke(EmberTheme.border, lineWidth: 1)
             )
 
@@ -481,11 +505,13 @@ struct ChatView: View {
         }
     }
 
-    // MARK: - Suggestion Chips with SF Symbols
+    // MARK: - Horizontal Keep-on-Device + Suggestion Chips Row
 
-    private var samplePromptsStrip: some View {
+    private var chipsStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                keepOnDeviceChip
+
                 ForEach(SamplePrompt.defaults) { sample in
                     Button {
                         guard !viewModel.isSending else { return }
@@ -496,16 +522,16 @@ struct ChatView: View {
                             Image(systemName: iconName(for: sample))
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(EmberTheme.accent)
-                            Text(sample.label)
+                            Text(displayLabel(for: sample))
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(EmberTheme.secondaryText)
                         }
-                        .padding(.horizontal, 11)
+                        .padding(.horizontal, 10)
                         .padding(.vertical, 7)
                         .background(EmberTheme.paper, in: RoundedRectangle(cornerRadius: 8))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8)
-                                .stroke(EmberTheme.border, lineWidth: 1)
+                                .stroke(EmberTheme.controlBorder, lineWidth: 1)
                         )
                     }
                     .buttonStyle(.plain)
@@ -517,81 +543,134 @@ struct ChatView: View {
         }
     }
 
+    private var keepOnDeviceChip: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.15)) {
+                viewModel.keepOnDevice.toggle()
+            }
+        } label: {
+            HStack(spacing: 7) {
+                ZStack(alignment: viewModel.keepOnDevice ? .trailing : .leading) {
+                    Capsule()
+                        .fill(
+                            viewModel.keepOnDevice
+                                ? EmberTheme.accentFill
+                                : EmberTheme.controlBorder.opacity(0.65)
+                        )
+                        .frame(width: 26, height: 15)
+
+                    Circle()
+                        .fill(EmberTheme.onSolid)
+                        .frame(width: 11, height: 11)
+                        .padding(.horizontal, 2)
+                }
+
+                Text("Keep on device")
+                    .font(.caption.weight(viewModel.keepOnDevice ? .semibold : .medium))
+                    .foregroundStyle(
+                        viewModel.keepOnDevice ? EmberTheme.selectionText : EmberTheme.secondaryText
+                    )
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                viewModel.keepOnDevice ? EmberTheme.accentLight : EmberTheme.paper,
+                in: RoundedRectangle(cornerRadius: 8)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(
+                        viewModel.keepOnDevice ? EmberTheme.focus : EmberTheme.controlBorder,
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(viewModel.keepOnDevice ? .isSelected : [])
+        .accessibilityLabel("Keep on device")
+    }
+
     private func iconName(for sample: SamplePrompt) -> String {
         switch sample.id {
-        case "private": return "shield.fill"
+        case "private": return "shield"
         case "redacted": return "sparkles"
-        case "cloud": return "cloud.fill"
-        case "hybrid": return "bell.fill"
+        case "cloud": return "book"
+        case "hybrid": return "bell"
         default: return "sparkles"
         }
     }
 
-    // MARK: - Rounded Plum Composer Card
+    private func displayLabel(for sample: SamplePrompt) -> String {
+        switch sample.id {
+        case "redacted": return "Health budget → Redacted"
+        default: return sample.label
+        }
+    }
+
+    // MARK: - Hearth Composer Card
 
     private var composerCard: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Toggle("", isOn: $viewModel.keepOnDevice)
-                        .labelsHidden()
-                        .tint(EmberTheme.accentFill)
-                        .scaleEffect(0.8, anchor: .leading)
-                        .frame(width: 42, height: 24, alignment: .leading)
-
-                    Text("Keep on device")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(
-                            viewModel.keepOnDevice ? EmberTheme.accent : EmberTheme.secondaryText
-                        )
-                }
-
-                Spacer(minLength: 6)
-
-                Text(composerRouteLabel)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(EmberTheme.muted)
-                    .lineLimit(1)
+        HStack(alignment: .bottom, spacing: 6) {
+            // Disabled paperclip attachment button
+            Button {} label: {
+                Image(systemName: "paperclip")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(EmberTheme.muted.opacity(0.65))
+                    .frame(width: 38, height: 38)
             }
+            .buttonStyle(.plain)
+            .disabled(true)
+            .accessibilityLabel("Attach files")
+
+            // Vertical multiline TextField
+            TextField(
+                viewModel.keepOnDevice ? "Message Hearth (on device)…" : "Message Hearth…",
+                text: $viewModel.draftPrompt,
+                axis: .vertical
+            )
+            .font(.system(size: 16))
+            .foregroundStyle(EmberTheme.text)
+            .tint(EmberTheme.accent)
+            .lineLimit(1...5)
+            .focused($isComposerFocused)
             .padding(.horizontal, 4)
+            .padding(.vertical, 8)
 
-            Rectangle()
-                .fill(EmberTheme.border)
-                .frame(height: 1)
-
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField(
-                    "Message Ember…",
-                    text: $viewModel.draftPrompt,
-                    axis: .vertical
-                )
-                .font(.body)
-                .foregroundStyle(EmberTheme.text)
-                .tint(EmberTheme.accent)
-                .lineLimit(1...4)
-                .focused($isComposerFocused)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 7)
-
-                Button {
-                    Task { await viewModel.sendPrompt() }
-                } label: {
-                    Image(systemName: "paperplane.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(EmberTheme.onSolid)
-                        .frame(width: 38, height: 38)
-                        .background(
-                            canSend ? EmberTheme.accentFill : EmberTheme.accentFill.opacity(0.4),
-                            in: RoundedRectangle(cornerRadius: 8)
-                        )
-                }
-                .buttonStyle(.plain)
-                .disabled(!canSend)
-                .accessibilityLabel("Send message")
+            // Disabled microphone button
+            Button {} label: {
+                Image(systemName: "mic")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(EmberTheme.accent)
+                    .frame(width: 38, height: 38)
+                    .background(EmberTheme.micBG, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(EmberTheme.secondaryButtonBorder, lineWidth: 1)
+                    )
             }
+            .buttonStyle(.plain)
+            .disabled(true)
+            .accessibilityLabel("Voice input")
+
+            // Plum arrow.up send button
+            Button {
+                Task { await viewModel.sendPrompt() }
+            } label: {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(EmberTheme.onSolid.opacity(canSend ? 1.0 : 0.75))
+                    .frame(width: 38, height: 38)
+                    .background(
+                        canSend ? EmberTheme.accentFill : EmberTheme.accentFill.opacity(0.55),
+                        in: RoundedRectangle(cornerRadius: 10)
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSend)
+            .accessibilityLabel("Send message")
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
         .background(EmberTheme.paper, in: RoundedRectangle(cornerRadius: 16))
         .overlay(
             RoundedRectangle(cornerRadius: 16)
@@ -606,18 +685,28 @@ struct ChatView: View {
         .padding(.bottom, 10)
     }
 
-    private var composerRouteLabel: String {
-        if viewModel.keepOnDevice {
-            return "Forcing on-device"
-        } else if !viewModel.isOnline {
-            return "Offline — local fallback"
-        } else {
-            return "Smart routing active"
+    // MARK: - Helpers
+
+    private func precedingUserPrompt(for message: ChatMessage) -> String? {
+        guard let index = conversationMessages.firstIndex(where: { $0.id == message.id }),
+              index > 0
+        else {
+            return nil
+        }
+        return conversationMessages[..<index].last(where: { $0.sender == .user })?.text
+    }
+
+    private func recordMissingTimestamps(in messages: [ChatMessage]) {
+        let now = Date()
+        for message in messages where messageTimestamps[message.id] == nil {
+            messageTimestamps[message.id] = now
         }
     }
 
-    private var canSend: Bool {
-        !viewModel.isSending
-            && !viewModel.draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private func formatTimestamp(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = .autoupdatingCurrent
+        formatter.dateFormat = "h:mm a"
+        return formatter.string(from: date)
     }
 }

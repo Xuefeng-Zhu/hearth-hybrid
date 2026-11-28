@@ -1,8 +1,18 @@
 import SwiftUI
 
+/// Top-level tab destinations matching Hearth's mobile navigation (`HearthRootScreen.kt`).
+enum HearthTab: String, Hashable, Sendable {
+    case home
+    case chat
+    case reminders
+    case memory
+    case timeline
+}
+
 /// Top-level tab container for Hearth Hybrid iOS with Hearth plum tint and tab labels.
 struct RootTabView: View {
     @Bindable var viewModel: HearthViewModel
+    @State private var selectedTab: HearthTab = .home
 
     private var alertBinding: Binding<Bool> {
         Binding(
@@ -12,20 +22,35 @@ struct RootTabView: View {
     }
 
     var body: some View {
-        TabView {
-            Tab("Chat", systemImage: "message") {
+        TabView(selection: $selectedTab) {
+            Tab("Home", systemImage: "house", value: HearthTab.home) {
+                HomeView(
+                    viewModel: viewModel,
+                    onOpenChat: { prefill in
+                        if let prefill, !prefill.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            viewModel.draftPrompt = prefill
+                        }
+                        selectedTab = .chat
+                    },
+                    onOpenReminders: { selectedTab = .reminders },
+                    onOpenMemory: { selectedTab = .memory },
+                    onOpenTimeline: { selectedTab = .timeline }
+                )
+            }
+
+            Tab("Chat", systemImage: "message", value: HearthTab.chat) {
                 ChatView(viewModel: viewModel)
             }
 
-            Tab("Memory", systemImage: "book.closed") {
-                MemoryView(viewModel: viewModel)
-            }
-
-            Tab("Reminders", systemImage: "bell") {
+            Tab("Reminders", systemImage: "bell", value: HearthTab.reminders) {
                 RemindersView(viewModel: viewModel)
             }
 
-            Tab("Activity", systemImage: "clock.arrow.circlepath") {
+            Tab("Memory", systemImage: "book", value: HearthTab.memory) {
+                MemoryView(viewModel: viewModel)
+            }
+
+            Tab("Timeline", systemImage: "clock", value: HearthTab.timeline) {
                 ActivityView(viewModel: viewModel)
             }
         }

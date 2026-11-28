@@ -37,6 +37,7 @@ enum EmberTheme {
     static let activityDot = Color(light: 0x90609E, dark: 0xE0B7EC)
     static let navHover = Color(light: 0xEFE6EE, dark: 0x402C49)
     static let navActive = Color(light: 0xEADEEB, dark: 0x402C49)
+    static let micBG = Color(light: 0xF3EBF2, dark: 0x402C49)
 
     // MARK: - Borders & Shadows
 
@@ -143,6 +144,7 @@ extension Color {
 struct RouteBadgeView: View {
     let label: String
     let style: Style
+    var compact: Bool = false
 
     enum Style {
         case onDevice
@@ -205,14 +207,14 @@ struct RouteBadgeView: View {
     }
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: compact ? 4 : 5) {
             Image(systemName: style.iconName)
-                .font(.caption2.weight(.semibold))
+                .font(.system(size: compact ? 10 : 11, weight: .semibold))
             Text(label)
-                .font(.caption2.weight(.semibold))
+                .font(.system(size: compact ? 10.5 : 11, weight: .semibold))
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 3)
+        .padding(.horizontal, compact ? 7 : 9)
+        .padding(.vertical, compact ? 2 : 3)
         .background(style.background, in: Capsule())
         .overlay(
             Capsule()
