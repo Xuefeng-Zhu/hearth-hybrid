@@ -45,7 +45,7 @@ object FallbackClassifier {
 
     private val WHITESPACE_REGEX = Regex("""\s+""")
 
-    private val JSON_OBJECT_REGEX = Regex("""\{[\s\S]*}""")
+    private val JSON_OBJECT_REGEX = Regex("""\{[\s\S]*\}""")
     private val SENSITIVE_FIELD_REGEX = Regex(""""sensitive"\s*:\s*(true|false)""")
     private val COMPLEXITY_FIELD_REGEX = Regex(""""complexity"\s*:\s*"(low|high)"""")
     private val WORLD_KNOWLEDGE_FIELD_REGEX = Regex(""""needs_world_knowledge"\s*:\s*(true|false)""")

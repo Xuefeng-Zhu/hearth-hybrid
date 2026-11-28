@@ -397,6 +397,7 @@ class HearthViewModel(
         keepOnDevice: Boolean,
         online: Boolean,
     ): String {
+        android.util.Log.e("HearthAI", "request failed", error)
         val raw = error.message ?: error.javaClass.simpleName
         return when {
             keepOnDevice || !online ->

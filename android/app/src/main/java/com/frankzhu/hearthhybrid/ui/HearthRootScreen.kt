@@ -1,5 +1,8 @@
 package com.frankzhu.hearthhybrid.ui
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -79,6 +82,7 @@ private enum class HearthTab(
     ),
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HearthRootScreen(viewModel: HearthViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -128,7 +132,7 @@ fun HearthRootScreen(viewModel: HearthViewModel) {
             }
         },
         bottomBar = {
-            Column {
+            if (!WindowInsets.isImeVisible) Column {
                 HorizontalDivider(thickness = 1.dp, color = colors.border)
                 NavigationBar(
                     containerColor = colors.paper,
