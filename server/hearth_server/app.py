@@ -13,6 +13,7 @@ from .auth import authenticate_bearer
 from .db import Database
 from .pusher import FcmV1Pusher, Pusher
 from .scheduler import ReminderScheduler
+from .tools import ConnectorTools, ToolError
 from .service import ApiError, HearthService
 
 MAX_BODY_BYTES = 1_048_576  # 1 MiB
@@ -28,12 +29,14 @@ class HearthHTTPServer(ThreadingHTTPServer):
         service: HearthService,
         pusher: Pusher,
         scheduler: ReminderScheduler,
+        tools: "ConnectorTools | None" = None,
     ) -> None:
         super().__init__(server_address, HearthRequestHandler)
         self.db = db
         self.service = service
         self.pusher = pusher
         self.scheduler = scheduler
+        self.tools = tools if tools is not None else ConnectorTools()
 
     def server_close(self) -> None:
         self.scheduler.stop()
@@ -156,6 +159,21 @@ class HearthRequestHandler(BaseHTTPRequestHandler):
                     self._send_json(200, self.server.service.get_route_log_stats())
                     return
 
+            if method == "GET" and path == "/v1/tools":
+                self._send_json(200, self.server.tools.status())
+                return
+            if method == "POST" and path in {"/v1/tools/web_search", "/v1/tools/send_email"}:
+                payload = self._read_json()
+                try:
+                    if path.endswith("web_search"):
+                        result = self.server.tools.web_search(payload)
+                    else:
+                        result = self.server.tools.send_email(payload)
+                except ToolError as err:
+                    raise ApiError(err.status, str(err)) from None
+                self._send_json(200, result)
+                return
+
             raise ApiError(404, f"Route not found: {method} {path}")
         except ApiError as err:
             self._send_json(err.status_code, {"error": err.message})
@@ -170,12 +188,13 @@ def create_server(
     pusher: Pusher | None = None,
     poll_interval: float = 5.0,
     start_scheduler: bool = True,
+    tools: "ConnectorTools | None" = None,
 ) -> HearthHTTPServer:
     db = Database(db_path)
     service = HearthService(db)
     active_pusher = pusher if pusher is not None else FcmV1Pusher()
     scheduler = ReminderScheduler(db=db, pusher=active_pusher, poll_interval=poll_interval)
-    server = HearthHTTPServer((host, port), db, service, active_pusher, scheduler)
+    server = HearthHTTPServer((host, port), db, service, active_pusher, scheduler, tools)
     if start_scheduler:
         scheduler.start()
     return server
