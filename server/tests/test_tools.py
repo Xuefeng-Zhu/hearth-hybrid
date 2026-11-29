@@ -28,6 +28,8 @@ class FakeGateway:
                 {"title": "Kids museum", "url": "https://example.org/m", "highlights": ["Great for toddlers"]},
                 {"title": "bad", "url": "javascript:alert(1)"},
             ]}
+        if url.endswith("/agentmail/a1/v0/inboxes?limit=100"):
+            return {"inboxes": []}
         if url.endswith("/agentmail/a1/v0/inboxes"):
             return {"inbox_id": "hearth-hybrid@agentmail.to"}
         if url.endswith("/messages/send"):

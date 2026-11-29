@@ -11,6 +11,7 @@ Only non-model connectors are allowed; model providers on the gateway are refuse
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
@@ -141,13 +142,25 @@ class ConnectorTools:
 
     # ---- email -----------------------------------------------------------
     def _ensure_inbox(self) -> str:
+        """Use HEARTH_AGENTMAIL_INBOX, else our own inbox, else (plan limit) the existing "Hearth" inbox."""
         if self._inbox:
             return self._inbox
-        data = self._call(MAIL_PROVIDER, "POST", "v0/inboxes", {
-            "username": INBOX_USERNAME, "display_name": "Hearth Hybrid", "client_id": INBOX_CLIENT_ID})
-        inbox = data.get("inbox_id") or data.get("email")
+        configured = os.environ.get("HEARTH_AGENTMAIL_INBOX", "").strip()
+        if configured:
+            self._inbox = configured
+            return configured
+        listing = self._call(MAIL_PROVIDER, "GET", "v0/inboxes?limit=100", None)
+        boxes = [b for b in listing.get("inboxes") or [] if isinstance(b, dict)]
+        pick = next((b for b in boxes if b.get("client_id") == INBOX_CLIENT_ID), None)
+        if pick is None:
+            try:
+                pick = self._call(MAIL_PROVIDER, "POST", "v0/inboxes", {
+                    "username": INBOX_USERNAME, "display_name": "Hearth Hybrid", "client_id": INBOX_CLIENT_ID})
+            except ToolError:
+                pick = next((b for b in boxes if b.get("display_name") == "Hearth"), None)
+        inbox = (pick or {}).get("inbox_id") or (pick or {}).get("email")
         if not isinstance(inbox, str) or "@" not in inbox:
-            raise ToolError("Could not open the Hearth Hybrid inbox.", 502)
+            raise ToolError("Could not open a Hearth inbox.", 502)
         self._inbox = inbox
         return inbox
 
