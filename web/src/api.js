@@ -28,12 +28,13 @@ function buildApiError(method, path, status, errText) {
 }
 
 export class SpriteClient {
-  constructor(baseUrl) {
+  constructor(baseUrl, options = {}) {
     this.baseUrl = (
       baseUrl ||
       import.meta.env?.VITE_SPRITE_URL ||
       'http://localhost:8080'
     ).replace(/\/+$/, '');
+    this._hearthKey = options.hearthKey;
     this._credentials = this._loadCredentials();
     this._registerPromise = null;
     this._toolsStatus = null;
@@ -64,11 +65,20 @@ export class SpriteClient {
     }
   }
 
+  _clearCredentials() {
+    this._credentials = null;
+    try {
+      globalThis.localStorage?.removeItem(DEVICE_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
   get deviceId() {
     return this._credentials?.device_id ?? null;
   }
 
-  async _headers({ authenticated = true } = {}) {
+  async _headers({ authenticated = true, extraHeaders } = {}) {
     const headers = {
       'Content-Type': 'application/json',
     };
@@ -79,14 +89,18 @@ export class SpriteClient {
     if (appCheckToken) {
       headers['X-Firebase-AppCheck'] = appCheckToken;
     }
+    if (extraHeaders && typeof extraHeaders === 'object') {
+      Object.assign(headers, extraHeaders);
+    }
     return headers;
   }
 
-  async _request(path, { method = 'GET', body, authenticated = true } = {}) {
+  async _request(path, { method = 'GET', body, authenticated = true, extraHeaders } = {}) {
     if (authenticated && !this._credentials?.token) {
       await this.registerDevice();
     }
-    const headers = await this._headers({ authenticated });
+    const usedToken = authenticated ? this._credentials?.token ?? null : null;
+    const headers = await this._headers({ authenticated, extraHeaders });
     const res = await fetch(`${this.baseUrl}${path}`, {
       method,
       headers,
@@ -94,10 +108,14 @@ export class SpriteClient {
     });
 
     if (res.status === 401 && authenticated) {
-      // Device token may have been reset on Sprite; re-register once.
-      this._credentials = null;
-      await this.registerDevice();
-      const retryHeaders = await this._headers({ authenticated: true });
+      // Device token may have been reset on Sprite; clear stored token and re-register once.
+      if (!this._credentials?.token || this._credentials.token === usedToken) {
+        this._clearCredentials();
+        await this.registerDevice();
+      } else if (this._registerPromise) {
+        await this._registerPromise;
+      }
+      const retryHeaders = await this._headers({ authenticated: true, extraHeaders });
       const retry = await fetch(`${this.baseUrl}${path}`, {
         method,
         headers: retryHeaders,
@@ -127,9 +145,13 @@ export class SpriteClient {
     if (this._registerPromise) return this._registerPromise;
     this._registerPromise = (async () => {
       try {
+        const rawKey = this._hearthKey ?? import.meta.env?.VITE_HEARTH_KEY;
+        const hearthKey = typeof rawKey === 'string' ? rawKey.trim() : rawKey ? String(rawKey).trim() : '';
+        const extraHeaders = hearthKey ? { 'X-Hearth-Key': hearthKey } : undefined;
         const data = await this._request('/v1/devices', {
           method: 'POST',
           authenticated: false,
+          extraHeaders,
           body: {
             platform: 'web',
             label,
@@ -235,14 +257,29 @@ export class SpriteClient {
     return this._request(`/v1/weather${qs}`);
   }
 
+  async weather(latOrOpts, lon) {
+    if (latOrOpts && typeof latOrOpts === 'object') {
+      return this.getWeather(latOrOpts);
+    }
+    return this.getWeather({ lat: latOrOpts, lon });
+  }
+
   /** GET /v1/inbox */
   async getInbox() {
     return this._request('/v1/inbox');
   }
 
+  async inbox() {
+    return this.getInbox();
+  }
+
   /** GET /v1/inbox/{id} */
   async getInboxMessage(id) {
     return this._request(`/v1/inbox/${encodeURIComponent(id)}`);
+  }
+
+  async inboxMessage(id) {
+    return this.getInboxMessage(id);
   }
 
   /** GET /v1/skills */
@@ -251,10 +288,18 @@ export class SpriteClient {
     return data.skills ?? [];
   }
 
+  async skills() {
+    return this.getSkills();
+  }
+
   /** GET /v1/artifacts */
   async listArtifacts() {
     const data = await this._request('/v1/artifacts');
     return data.artifacts ?? [];
+  }
+
+  async artifacts() {
+    return this.listArtifacts();
   }
 
   /** POST /v1/artifacts */

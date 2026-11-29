@@ -7,6 +7,17 @@ import {
 import { runAssistant } from './assistant.js';
 import { spriteApi } from './api.js';
 import { isSafeHttpUrl } from './tools.js';
+import {
+  DEFAULT_WEATHER_LOCATION,
+  wmoCodeToText,
+  wmoCodeToIcon,
+  formatRepeatLabel,
+  inferArtifactKind,
+  inferArtifactTitle,
+  canSaveReplyAsArtifact,
+  formatRelativeTime,
+  buildRedactedEmailPrompt,
+} from './hearth-helpers.js';
 import { createEmberMascot, setEmberPose } from './ember.js';
 import { mountIcons, iconMarkup, createIcon } from './icons.js';
 import { renderMarkdown } from './markdown.js';
@@ -16,22 +27,53 @@ const PRIVATE_MEMORY_KEY = 'hearth_hybrid_private_memory_v1';
 const VIEW_TITLES = {
   home: 'Home',
   chat: 'Chat',
-  timeline: 'Timeline',
+  inbox: 'Inbox',
   reminders: 'Reminders',
   memory: 'Memory',
+  timeline: 'Timeline',
+  skills: 'Skills',
+  artifacts: 'Artifacts',
   routing: 'Routing log',
 };
 
+const MORE_VIEWS = new Set(['memory', 'timeline', 'skills', 'artifacts', 'routing']);
+
 // --- Local state ---
+let currentView = 'home';
 let syncedMemory = [];
 let privateMemory = loadPrivateMemory();
 let remindersData = [];
+let skillsData = [];
+let artifactsData = [];
+let selectedArtifactId = null;
+
+let weatherState = {
+  loading: false,
+  data: null,
+  locationLabel: DEFAULT_WEATHER_LOCATION.label,
+  coords: { lat: DEFAULT_WEATHER_LOCATION.lat, lon: DEFAULT_WEATHER_LOCATION.lon },
+  error: null,
+};
+let cachedGeoCoords = null;
+
+let inboxState = {
+  loading: false,
+  address: null,
+  messages: [],
+  disabled: false,
+  error: null,
+  selectedId: null,
+  readerLoading: false,
+};
+const inboxDetailCache = new Map();
+
 let latestRemoteRoutingStats = null;
 let spriteOnline = false;
 let toolsStatus = null;
 let hasLoadedToolsOnce = false;
 let isSending = false;
 let poseResetTimer = null;
+let toastDismissTimer = null;
 let onDeviceState = {
   available: false,
   status: 'checking',
@@ -55,10 +97,14 @@ const localStats = {
 const viewTitle = document.getElementById('view-title');
 const openMenuBtn = document.getElementById('open-menu');
 const workspaceDrawer = document.getElementById('workspace-drawer');
+const openMoreBtn = document.getElementById('open-more-btn');
+const moreSheet = document.getElementById('more-sheet');
 const sidebarModeLabel = document.getElementById('sidebar-mode-label');
 const drawerModeLabel = document.getElementById('drawer-mode-label');
+const moreModeLabel = document.getElementById('more-mode-label');
 const openSettingsBtn = document.getElementById('open-settings-btn');
 const drawerSettingsBtn = document.getElementById('drawer-settings-btn');
+const moreSettingsBtn = document.getElementById('more-settings-btn');
 const settingsDialog = document.getElementById('settings-dialog');
 const settingsRoutingMode = document.getElementById('settings-routing-mode');
 const settingsNanoStatus = document.getElementById('settings-nano-status');
@@ -111,13 +157,32 @@ const reminderForm = document.getElementById('reminder-form');
 const remTitle = document.getElementById('rem-title');
 const remBody = document.getElementById('rem-body');
 const remDue = document.getElementById('rem-due');
+const remRepeat = document.getElementById('rem-repeat');
 const remindersList = document.getElementById('reminders-list');
+
+const inboxAddressPill = document.getElementById('inbox-address-pill');
+const refreshInboxBtn = document.getElementById('refresh-inbox-btn');
+const inboxStateEl = document.getElementById('inbox-state');
+const inboxWorkspace = document.getElementById('inbox-workspace');
+const inboxListEl = document.getElementById('inbox-list');
+const inboxReaderEl = document.getElementById('inbox-reader');
 
 const timelineList = document.getElementById('timeline-list');
 const refreshTimelineBtn = document.getElementById('refresh-timeline-btn');
 
+const skillsGrid = document.getElementById('skills-grid');
+const refreshSkillsBtn = document.getElementById('refresh-skills-btn');
+
+const artifactsStateEl = document.getElementById('artifacts-state');
+const artifactsWorkspace = document.getElementById('artifacts-workspace');
+const artifactsListEl = document.getElementById('artifacts-list');
+const artifactsPreviewEl = document.getElementById('artifacts-preview');
+const refreshArtifactsBtn = document.getElementById('refresh-artifacts-btn');
+
 const routingStatsEl = document.getElementById('routing-stats');
 const refreshRoutingBtn = document.getElementById('refresh-routing-btn');
+
+const appToast = document.getElementById('app-toast');
 
 // --- Ember Mascots ---
 let headerMascot = null;
@@ -438,6 +503,355 @@ function createHomeCard({
   return article;
 }
 
+// --- Floating Toast (Artifact save + Undo) ---
+function hideToast() {
+  if (toastDismissTimer) {
+    clearTimeout(toastDismissTimer);
+    toastDismissTimer = null;
+  }
+  if (appToast) {
+    appToast.classList.add('hidden');
+    appToast.replaceChildren();
+  }
+}
+
+function showToast({ message, checkpointId = null, onUndone = null, durationMs = 7000 }) {
+  if (!appToast) return;
+  if (toastDismissTimer) {
+    clearTimeout(toastDismissTimer);
+    toastDismissTimer = null;
+  }
+
+  appToast.replaceChildren();
+  const label = document.createElement('span');
+  label.className = 'app-toast__message';
+  label.textContent = message;
+  appToast.append(label);
+
+  const actionsWrap = document.createElement('div');
+  actionsWrap.className = 'app-toast__actions';
+
+  if (checkpointId) {
+    const undoBtn = document.createElement('button');
+    undoBtn.type = 'button';
+    undoBtn.className = 'btn-secondary btn-sm app-toast__undo';
+    undoBtn.textContent = 'Undo';
+    undoBtn.addEventListener('click', async () => {
+      undoBtn.disabled = true;
+      undoBtn.textContent = 'Undoing…';
+      try {
+        await spriteApi.undoCheckpoint(checkpointId);
+        if (typeof onUndone === 'function') {
+          onUndone();
+        }
+        await Promise.all([
+          refreshArtifacts(),
+          refreshMemory(),
+          refreshReminders(),
+          refreshTimeline(),
+        ]);
+        showToast({ message: 'Change undone.', durationMs: 3200 });
+      } catch (err) {
+        showToast({
+          message: `Could not undo: ${err?.detail || err?.message || 'error'}`,
+          durationMs: 4500,
+        });
+      }
+    });
+    actionsWrap.append(undoBtn);
+  }
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'icon-button app-toast__close';
+  closeBtn.setAttribute('aria-label', 'Dismiss notification');
+  closeBtn.innerHTML = iconMarkup('x', 16);
+  closeBtn.addEventListener('click', hideToast);
+  actionsWrap.append(closeBtn);
+
+  appToast.append(actionsWrap);
+  appToast.classList.remove('hidden');
+
+  if (durationMs > 0) {
+    toastDismissTimer = setTimeout(hideToast, durationMs);
+  }
+}
+
+// --- Weather Geolocation Helper ---
+function resolveWeatherLocation({ forceGeo = false } = {}) {
+  if (cachedGeoCoords && !forceGeo) {
+    return Promise.resolve(cachedGeoCoords);
+  }
+  const fallback = {
+    lat: DEFAULT_WEATHER_LOCATION.lat,
+    lon: DEFAULT_WEATHER_LOCATION.lon,
+    label: DEFAULT_WEATHER_LOCATION.label,
+    isFallback: true,
+  };
+  if (typeof navigator === 'undefined' || !navigator.geolocation?.getCurrentPosition) {
+    cachedGeoCoords = fallback;
+    return Promise.resolve(fallback);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      cachedGeoCoords = val;
+      resolve(val);
+    };
+    const timer = setTimeout(() => finish(fallback), 3500);
+    try {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          clearTimeout(timer);
+          const lat = Number(pos?.coords?.latitude);
+          const lon = Number(pos?.coords?.longitude);
+          if (Number.isFinite(lat) && Number.isFinite(lon)) {
+            finish({
+              lat: Number(lat.toFixed(4)),
+              lon: Number(lon.toFixed(4)),
+              label: 'Local forecast',
+              isFallback: false,
+            });
+          } else {
+            finish(fallback);
+          }
+        },
+        () => {
+          clearTimeout(timer);
+          finish(fallback);
+        },
+        { enableHighAccuracy: false, timeout: 3200, maximumAge: 600000 }
+      );
+    } catch {
+      clearTimeout(timer);
+      finish(fallback);
+    }
+  });
+}
+
+function formatForecastDay(dateStr, index) {
+  if (index === 0) return 'Today';
+  if (!dateStr) return '';
+  const d = new Date(`${dateStr}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return String(dateStr);
+  try {
+    return d.toLocaleDateString([], { weekday: 'short' });
+  } catch {
+    return String(dateStr);
+  }
+}
+
+async function refreshWeather({ forceGeo = false } = {}) {
+  if (!spriteOnline) {
+    weatherState = {
+      ...weatherState,
+      loading: false,
+    };
+    renderHome();
+    return;
+  }
+  weatherState.loading = true;
+  weatherState.error = null;
+  renderHome();
+  try {
+    const loc = await resolveWeatherLocation({ forceGeo });
+    const data = await spriteApi.getWeather({ lat: loc.lat, lon: loc.lon });
+    weatherState = {
+      loading: false,
+      data,
+      locationLabel: loc.label,
+      coords: { lat: loc.lat, lon: loc.lon },
+      error: null,
+    };
+  } catch (err) {
+    weatherState = {
+      ...weatherState,
+      loading: false,
+      error: err?.detail || err?.message || 'Forecast unavailable.',
+    };
+  }
+  renderHome();
+}
+
+function buildHomeWeatherCard() {
+  const wData = weatherState.data;
+  const current = wData?.current || null;
+  const daily = wData?.daily || null;
+  const tempUnit = wData?.units?.temperature_2m || '°F';
+  const windUnit = wData?.units?.wind_speed_10m || 'mph';
+  const cardIcon = current ? wmoCodeToIcon(current.weather_code) : 'sun';
+
+  const body = document.createDocumentFragment();
+
+  if (!spriteOnline && !wData) {
+    const p = document.createElement('p');
+    p.className = 'home-meta';
+    p.textContent = 'Connect Sprite backend to load local weather.';
+    body.append(p);
+  } else if (weatherState.loading && !wData) {
+    const p = document.createElement('p');
+    p.className = 'home-meta';
+    p.textContent = 'Checking local forecast…';
+    body.append(p);
+  } else if (weatherState.error && !wData) {
+    const p = document.createElement('p');
+    p.className = 'home-meta';
+    p.textContent = weatherState.error;
+    body.append(p);
+  } else if (current) {
+    const locRow = document.createElement('p');
+    locRow.className = 'home-location';
+    locRow.textContent = weatherState.locationLabel || DEFAULT_WEATHER_LOCATION.label;
+    body.append(locRow);
+
+    const grid = document.createElement('div');
+    grid.className = 'home-weather';
+    const tempText =
+      current.temperature_2m !== undefined && current.temperature_2m !== null
+        ? `${Math.round(Number(current.temperature_2m))}${tempUnit}`
+        : '—';
+    const condText = wmoCodeToText(current.weather_code);
+    const windText =
+      current.wind_speed_10m !== undefined && current.wind_speed_10m !== null
+        ? `Wind ${Math.round(Number(current.wind_speed_10m))} ${windUnit}`
+        : '';
+
+    grid.innerHTML = `
+      <div>
+        <span class="home-weather-value">${escapeHtml(tempText)}</span>
+        <span class="home-meta">${escapeHtml(condText)}</span>
+      </div>
+      <div>
+        <span class="home-status">${iconMarkup(cardIcon, 16)}<span>${escapeHtml(condText)}</span></span>
+        ${windText ? `<p class="home-meta">${escapeHtml(windText)}</p>` : ''}
+      </div>
+    `;
+    body.append(grid);
+
+    const days = Array.isArray(daily?.time) ? daily.time.slice(0, 3) : [];
+    if (days.length > 0) {
+      const ul = document.createElement('ul');
+      ul.className = 'home-rows';
+      days.forEach((dayStr, idx) => {
+        const hi = daily?.temperature_2m_max?.[idx];
+        const lo = daily?.temperature_2m_min?.[idx];
+        const code = daily?.weather_code?.[idx];
+        const hiLo =
+          hi !== undefined && lo !== undefined
+            ? `${Math.round(Number(hi))}° / ${Math.round(Number(lo))}°`
+            : '';
+        const li = document.createElement('li');
+        li.innerHTML = `
+          <time datetime="${escapeHtml(dayStr)}">${escapeHtml(formatForecastDay(dayStr, idx))}</time>
+          <span>${escapeHtml(wmoCodeToText(code))}</span>
+          <span class="home-status">${escapeHtml(hiLo)}</span>
+        `;
+        ul.append(li);
+      });
+      body.append(ul);
+    }
+  } else {
+    const p = document.createElement('p');
+    p.className = 'home-meta';
+    p.textContent = 'Weather forecast unavailable right now.';
+    body.append(p);
+  }
+
+  return createHomeCard({
+    id: 'home-card-weather',
+    icon: cardIcon,
+    title: 'Weather',
+    bodyNode: body,
+    primaryFooterLabel: 'Refresh forecast',
+    onPrimaryClick: () => refreshWeather({ forceGeo: false }),
+    secondaryFooterLabel: 'Ask about this',
+    onSecondaryClick: () =>
+      openChatWithPrompt("What should we wear and plan around today's weather?"),
+    onRefreshClick: () => refreshWeather({ forceGeo: true }),
+  });
+}
+
+function buildHomeInboxCard() {
+  const body = document.createDocumentFragment();
+
+  if (!spriteOnline && inboxState.messages.length === 0) {
+    const p = document.createElement('p');
+    p.className = 'home-meta';
+    p.textContent = 'Connect Sprite backend to check household mail.';
+    body.append(p);
+  } else if (inboxState.disabled) {
+    const p = document.createElement('p');
+    p.className = 'home-meta';
+    p.textContent = 'Email is turned off on this server.';
+    body.append(p);
+  } else if (inboxState.loading && inboxState.messages.length === 0) {
+    const p = document.createElement('p');
+    p.className = 'home-meta';
+    p.textContent = 'Checking household inbox…';
+    body.append(p);
+  } else if (inboxState.error && inboxState.messages.length === 0) {
+    const p = document.createElement('p');
+    p.className = 'home-meta';
+    p.textContent = inboxState.error;
+    body.append(p);
+  } else if (inboxState.messages.length === 0) {
+    const p = document.createElement('p');
+    p.className = 'home-meta';
+    p.textContent = 'Inbox is calm — no messages yet.';
+    body.append(p);
+  } else {
+    const metric = document.createElement('div');
+    metric.className = 'home-metric';
+    metric.innerHTML = `
+      <strong>${inboxState.messages.length}</strong>
+      <span>${inboxState.messages.length === 1 ? 'message' : 'messages'}</span>
+    `;
+    body.append(metric);
+
+    const ul = document.createElement('ul');
+    ul.className = 'home-rows';
+    inboxState.messages.slice(0, 3).forEach((msg) => {
+      const li = document.createElement('li');
+      li.className = 'home-row-clickable';
+      const rel = formatRelativeTime(msg.timestamp);
+      const sender = msg.from ? String(msg.from).split('<')[0].trim() || msg.from : 'Mail';
+      const subj = msg.subject || '(No subject)';
+      li.innerHTML = `
+        <time datetime="${escapeHtml(msg.timestamp || '')}">${escapeHtml(rel || 'Mail')}</time>
+        <span><strong>${escapeHtml(sender)}:</strong> ${escapeHtml(subj)}</span>
+      `;
+      li.addEventListener('click', () => {
+        selectTab('inbox');
+        if (msg.id) {
+          selectInboxMessage(msg.id);
+        }
+      });
+      ul.append(li);
+    });
+    body.append(ul);
+  }
+
+  return createHomeCard({
+    id: 'home-card-inbox',
+    icon: 'inbox',
+    title: 'Inbox',
+    bodyNode: body,
+    primaryFooterLabel: 'Open Inbox',
+    onPrimaryClick: () => selectTab('inbox'),
+    secondaryFooterLabel: 'Ask about this',
+    onSecondaryClick: () => {
+      if (inboxState.messages.length > 0) {
+        askAboutInboxMessage(inboxState.messages[0]);
+      } else {
+        selectTab('inbox');
+      }
+    },
+    onRefreshClick: () => refreshInbox(),
+  });
+}
+
 function renderHome() {
   if (!homeGrid) return;
 
@@ -477,9 +891,11 @@ function renderHome() {
     remindersData.slice(0, 4).forEach((r) => {
       const li = document.createElement('li');
       li.className = 'home-row-clickable';
+      const rep = formatRepeatLabel(r.repeat);
       li.innerHTML = `
         <time datetime="${escapeHtml(r.due_at || '')}">${escapeHtml(formatReminderDueShort(r.due_at))}</time>
         <span>${escapeHtml(r.title)}</span>
+        ${rep ? `<span class="home-status">${escapeHtml(rep)}</span>` : ''}
       `;
       li.addEventListener('click', () => selectTab('reminders'));
       ul.append(li);
@@ -499,6 +915,12 @@ function renderHome() {
       openChatWithPrompt("Summarize today's reminders and help me plan ahead."),
     onRefreshClick: () => refreshReminders(),
   });
+
+  // 2. Weather card
+  const weatherCard = buildHomeWeatherCard();
+
+  // 3. Inbox card
+  const inboxCard = buildHomeInboxCard();
 
   // 2. Memory card
   const allNotes = getAllContextNotes();
@@ -682,7 +1104,14 @@ function renderHome() {
       openChatWithPrompt('Give me a quick morning brief for our household today.'),
   });
 
-  homeGrid.replaceChildren(todayCard, memoryCard, routingCard, askEmberCard);
+  homeGrid.replaceChildren(
+    todayCard,
+    weatherCard,
+    inboxCard,
+    memoryCard,
+    routingCard,
+    askEmberCard
+  );
 }
 
 // --- Chat Helpers & Message Rendering ---
@@ -761,7 +1190,209 @@ function appendThinkingMessage() {
   return article;
 }
 
-function buildMessageToolbar({ copyText, retryPrompt, createdAt }) {
+function buildWebSearchBlock(webSearches = []) {
+  if (!Array.isArray(webSearches) || webSearches.length === 0) return null;
+  const wrap = document.createElement('div');
+  wrap.className = 'tool-searches';
+
+  webSearches.forEach((search) => {
+    const group = document.createElement('div');
+    group.className = 'tool-search-group';
+
+    const chip = document.createElement('div');
+    chip.className = 'tool-chip';
+    const rawProvider = search?.provider || toolsStatus?.web_search?.provider || '';
+    const provider = String(rawProvider).trim();
+    const chipLabel = provider ? `Searched the web · ${provider}` : 'Searched the web';
+    chip.innerHTML = iconMarkup('globe', 14);
+    const chipSpan = document.createElement('span');
+    chipSpan.textContent = chipLabel;
+    chip.append(chipSpan);
+    group.append(chip);
+
+    const safeLinks = (Array.isArray(search?.results) ? search.results : [])
+      .filter((item) => item && isSafeHttpUrl(item.url))
+      .slice(0, 5);
+
+    if (safeLinks.length > 0) {
+      const list = document.createElement('div');
+      list.className = 'tool-search-links';
+      safeLinks.forEach((item) => {
+        const a = document.createElement('a');
+        a.className = 'tool-search-link';
+        a.href = item.url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+
+        let host = '';
+        try {
+          host = new URL(item.url).hostname.replace(/^www\./, '');
+        } catch {
+          host = '';
+        }
+
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'tool-search-link__title';
+        titleSpan.textContent = item.title || host || item.url;
+        a.append(titleSpan);
+
+        if (host) {
+          const hostSpan = document.createElement('span');
+          hostSpan.className = 'tool-search-link__host';
+          hostSpan.textContent = host;
+          a.append(hostSpan);
+        }
+
+        a.insertAdjacentHTML('beforeend', iconMarkup('external', 12));
+        list.append(a);
+      });
+      group.append(list);
+    }
+
+    wrap.append(group);
+  });
+
+  return wrap;
+}
+
+function buildEmailDraftCard(draft = {}) {
+  const card = document.createElement('div');
+  card.className = 'tool-draft-card card';
+
+  const header = document.createElement('div');
+  header.className = 'tool-draft-card__header';
+
+  const titleWrap = document.createElement('div');
+  titleWrap.className = 'tool-draft-card__title';
+  titleWrap.innerHTML = `${iconMarkup('mail', 16)}<span>Email draft</span>`;
+
+  const statusBadge = document.createElement('span');
+  statusBadge.className = 'badge badge--redacted';
+  statusBadge.textContent = 'Confirm to send';
+
+  header.append(titleWrap, statusBadge);
+
+  const fields = document.createElement('div');
+  fields.className = 'tool-draft-card__fields';
+
+  const toLabel = document.createElement('label');
+  toLabel.className = 'field-group';
+  const toTitle = document.createElement('span');
+  toTitle.textContent = 'To';
+  const toInput = document.createElement('input');
+  toInput.type = 'email';
+  toInput.name = 'to';
+  toInput.placeholder = 'recipient@example.com';
+  toInput.value = String(draft.to ?? '');
+  toLabel.append(toTitle, toInput);
+
+  const subjLabel = document.createElement('label');
+  subjLabel.className = 'field-group';
+  const subjTitle = document.createElement('span');
+  subjTitle.textContent = 'Subject';
+  const subjInput = document.createElement('input');
+  subjInput.type = 'text';
+  subjInput.name = 'subject';
+  subjInput.placeholder = 'Subject';
+  subjInput.value = String(draft.subject ?? '');
+  subjLabel.append(subjTitle, subjInput);
+
+  const bodyLabel = document.createElement('label');
+  bodyLabel.className = 'field-group';
+  const bodyTitle = document.createElement('span');
+  bodyTitle.textContent = 'Message';
+  const bodyInput = document.createElement('textarea');
+  bodyInput.name = 'body';
+  bodyInput.rows = 4;
+  bodyInput.placeholder = 'Write your message…';
+  bodyInput.value = String(draft.text ?? '');
+  bodyLabel.append(bodyTitle, bodyInput);
+
+  fields.append(toLabel, subjLabel, bodyLabel);
+
+  const feedback = document.createElement('p');
+  feedback.className = 'tool-draft-card__status hidden';
+  feedback.setAttribute('role', 'status');
+
+  const footer = document.createElement('div');
+  footer.className = 'tool-draft-card__actions';
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'btn-ghost btn-sm';
+  cancelBtn.dataset.action = 'cancel';
+  cancelBtn.textContent = 'Cancel';
+
+  const sendEmailBtn = document.createElement('button');
+  sendEmailBtn.type = 'button';
+  sendEmailBtn.className = 'btn-primary btn-sm';
+  sendEmailBtn.dataset.action = 'send';
+  sendEmailBtn.innerHTML = `${iconMarkup('send', 14)}<span>Send</span>`;
+
+  const setControlsDisabled = (disabled) => {
+    toInput.disabled = disabled;
+    subjInput.disabled = disabled;
+    bodyInput.disabled = disabled;
+    cancelBtn.disabled = disabled;
+    sendEmailBtn.disabled = disabled;
+  };
+
+  cancelBtn.addEventListener('click', () => {
+    setControlsDisabled(true);
+    statusBadge.className = 'badge badge--offline';
+    statusBadge.textContent = 'Cancelled';
+    feedback.textContent = 'Draft cancelled — nothing was sent.';
+    feedback.classList.remove('hidden', 'tool-draft-card__status--error');
+    footer.classList.add('hidden');
+  });
+
+  sendEmailBtn.addEventListener('click', async () => {
+    const to = toInput.value.trim();
+    const subject = subjInput.value.trim();
+    const text = bodyInput.value.trim();
+
+    if (!to || !subject || !text) {
+      feedback.textContent = 'Recipient, subject, and message body are required.';
+      feedback.classList.remove('hidden');
+      feedback.classList.add('tool-draft-card__status--error');
+      return;
+    }
+
+    setControlsDisabled(true);
+    feedback.textContent = 'Sending email…';
+    feedback.classList.remove('hidden', 'tool-draft-card__status--error');
+
+    try {
+      const result = await spriteApi.sendEmail({
+        to,
+        subject,
+        text,
+        confirmed: true,
+      });
+      statusBadge.className = 'badge badge--on-device';
+      statusBadge.textContent = 'Sent';
+      feedback.textContent = `Sent to ${result?.to || to}.`;
+      footer.classList.add('hidden');
+    } catch (err) {
+      setControlsDisabled(false);
+      statusBadge.className = 'badge badge--redacted';
+      statusBadge.textContent = 'Not sent';
+      const msg =
+        err?.status === 403
+          ? 'Email is turned off on this server'
+          : err?.detail || err?.message || 'Could not send email.';
+      feedback.textContent = msg;
+      feedback.classList.remove('hidden');
+      feedback.classList.add('tool-draft-card__status--error');
+    }
+  });
+
+  footer.append(cancelBtn, sendEmailBtn);
+  card.append(header, fields, feedback, footer);
+  return card;
+}
+
+function buildMessageToolbar({ copyText, retryPrompt, createdAt, replyResult = null }) {
   const toolbar = document.createElement('div');
   toolbar.className = 'message-toolbar';
 
@@ -831,6 +1462,59 @@ function buildMessageToolbar({ copyText, retryPrompt, createdAt }) {
 
   actions.append(copyBtn, retryBtn, upBtn, downBtn);
 
+  // Save to Artifacts button — strictly gated by never-save-private rule
+  if (replyResult && canSaveReplyAsArtifact(replyResult)) {
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'save-artifact-btn';
+    saveBtn.title = 'Save reply to Artifacts';
+    saveBtn.setAttribute('aria-label', 'Save reply to Artifacts');
+
+    const renderUnsaved = () => {
+      saveBtn.disabled = false;
+      delete saveBtn.dataset.saved;
+      saveBtn.innerHTML = `${iconMarkup('bookmark', 15)}<span>Save</span>`;
+    };
+    renderUnsaved();
+
+    saveBtn.addEventListener('click', async () => {
+      if (saveBtn.dataset.saved === 'true') {
+        selectTab('artifacts');
+        return;
+      }
+      saveBtn.disabled = true;
+      try {
+        const title = inferArtifactTitle(replyResult.text);
+        const kind = inferArtifactKind(replyResult.text);
+        const created = await spriteApi.createArtifact({
+          title,
+          kind,
+          content: replyResult.text,
+        });
+        saveBtn.dataset.saved = 'true';
+        saveBtn.disabled = false;
+        saveBtn.innerHTML = `${iconMarkup('check', 15)}<span>Saved</span>`;
+        if (created?.artifact?.id) {
+          selectedArtifactId = created.artifact.id;
+        }
+        await Promise.all([refreshArtifacts(), refreshTimeline()]);
+        showToast({
+          message: `Saved "${title.slice(0, 42)}${title.length > 42 ? '…' : ''}" to Artifacts`,
+          checkpointId: created?.checkpoint_id || null,
+          onUndone: renderUnsaved,
+        });
+      } catch (err) {
+        renderUnsaved();
+        showToast({
+          message: `Could not save artifact: ${err?.detail || err?.message || 'Sprite offline'}`,
+          durationMs: 4500,
+        });
+      }
+    });
+
+    actions.append(saveBtn);
+  }
+
   const timeWrap = document.createElement('div');
   timeWrap.className = 'message-route';
   const timeEl = document.createElement('time');
@@ -860,9 +1544,21 @@ function appendEmberMessage(res, retryPrompt = '') {
   const content = document.createElement('div');
   content.className = 'msg__content';
 
+  const searchBlock = buildWebSearchBlock(res.webSearches);
+  if (searchBlock) {
+    content.append(searchBlock);
+  }
+
   const card = document.createElement('div');
   card.className = 'msg__card';
   card.innerHTML = `<div class="msg__body">${renderMarkdown(res.text)}</div>`;
+  content.append(card);
+
+  if (Array.isArray(res.emailDrafts) && res.emailDrafts.length > 0) {
+    res.emailDrafts.forEach((draft) => {
+      content.append(buildEmailDraftCard(draft));
+    });
+  }
 
   const routeRow = document.createElement('div');
   routeRow.className = 'msg__route-row';
@@ -894,9 +1590,10 @@ function appendEmberMessage(res, retryPrompt = '') {
     copyText: res.text,
     retryPrompt,
     createdAt: new Date(),
+    replyResult: res,
   });
 
-  content.append(card, routeRow, whyDetails, toolbar);
+  content.append(routeRow, whyDetails, toolbar);
   article.append(createEmberMascot('idle'), content);
   chatMessages.appendChild(article);
   applyChatSearchFilter();
@@ -934,7 +1631,7 @@ function syncRetryButtonsDisabled() {
   });
 }
 
-async function submitChatPrompt(rawPrompt) {
+async function submitChatPrompt(rawPrompt, { initialRedactionMapping = null } = {}) {
   const prompt = String(rawPrompt ?? '').trim();
   if (!prompt || isSending) return;
 
@@ -952,6 +1649,8 @@ async function submitChatPrompt(rawPrompt) {
       online: navigator.onLine,
       contextNotes: getAllContextNotes(),
       apiClient: spriteOnline ? spriteApi : null,
+      toolsStatus: spriteOnline ? toolsStatus : null,
+      initialRedactionMapping: initialRedactionMapping || undefined,
     });
 
     thinkingEl.remove();
@@ -989,7 +1688,17 @@ function updateSidebarMode() {
       : 'Hybrid mode';
   if (sidebarModeLabel) sidebarModeLabel.textContent = modeText;
   if (drawerModeLabel) drawerModeLabel.textContent = modeText;
+  if (moreModeLabel) moreModeLabel.textContent = modeText;
   if (settingsRoutingMode) settingsRoutingMode.textContent = modeText;
+}
+
+function syncToolsGating() {
+  if (isFirebaseConfigured()) {
+    syncCloudModelTools(toolsStatus, {
+      online: navigator.onLine && spriteOnline,
+      keepOnDevice: Boolean(keepOnDeviceToggle?.checked),
+    });
+  }
 }
 
 function updateOnlineStatus() {
@@ -999,6 +1708,7 @@ function updateOnlineStatus() {
   offlineLabel.textContent = online ? 'Online' : 'Offline — local only';
   updateRoutePreview();
   updateSidebarMode();
+  syncToolsGating();
 }
 
 function updateRoutePreview() {
@@ -1013,6 +1723,7 @@ function updateRoutePreview() {
     chatInput.placeholder = 'Message Hearth…';
   }
   updateSidebarMode();
+  syncToolsGating();
 }
 
 function syncSettingsModal() {
@@ -1049,11 +1760,24 @@ async function refreshOnDeviceChip() {
   renderHome();
 }
 
+async function refreshToolsStatus({ refresh = false } = {}) {
+  if (!spriteOnline) return;
+  try {
+    toolsStatus = await spriteApi.getToolsStatus({ refresh: refresh || hasLoadedToolsOnce });
+    hasLoadedToolsOnce = true;
+    syncToolsGating();
+  } catch {
+    toolsStatus = null;
+  }
+}
+
 async function checkSpriteHealth() {
   if (!navigator.onLine) {
     spriteOnline = false;
     spriteLabel.textContent = 'Sprite offline';
     syncSettingsModal();
+    syncToolsGating();
+    renderAllEmptyFallbacks();
     renderHome();
     return;
   }
@@ -1065,10 +1789,15 @@ async function checkSpriteHealth() {
     spriteLabel.textContent = 'Sprite connected';
     syncSettingsModal();
     await Promise.all([
+      refreshToolsStatus({ refresh: hasLoadedToolsOnce }),
       refreshMemory(),
       refreshReminders(),
       refreshTimeline(),
       refreshRoutingStats(),
+      refreshWeather(),
+      refreshInbox(),
+      refreshSkills(),
+      refreshArtifacts(),
     ]);
   } catch {
     spriteOnline = false;
@@ -1076,13 +1805,15 @@ async function checkSpriteHealth() {
     spritePill.classList.add('status-pill--muted');
     spriteLabel.textContent = 'Sprite unreachable';
     syncSettingsModal();
-    renderMemoryList();
+    syncToolsGating();
+    renderAllEmptyFallbacks();
     renderRoutingStats(null);
   }
 }
 
 // --- Side Panel / Workspace View Renderers ---
 function renderEmptyState(container, message, withMascot = false) {
+  if (!container) return;
   const box = document.createElement('div');
   box.className = 'empty-state';
   if (withMascot) {
@@ -1095,7 +1826,25 @@ function renderEmptyState(container, message, withMascot = false) {
   container.replaceChildren(box);
 }
 
+function renderAllEmptyFallbacks() {
+  renderMemoryList();
+  renderInboxView();
+  renderSkillsGrid();
+  renderArtifactsView();
+  if (!spriteOnline) {
+    if (remindersData.length === 0) {
+      renderEmptyState(remindersList, 'Connect Sprite backend to view & schedule reminders.');
+    }
+    renderEmptyState(
+      timelineList,
+      'Connect Sprite backend to view timeline checkpoints.',
+      true
+    );
+  }
+}
+
 function renderMemoryList() {
+  if (!memoryList) return;
   const combined = getAllContextNotes();
   if (combined.length === 0) {
     renderEmptyState(memoryList, 'No household notes yet. Add a synced or private note above.');
@@ -1134,6 +1883,258 @@ async function refreshMemory() {
   renderMemoryList();
 }
 
+// --- Inbox View (List + Reader + Redacted Ask) ---
+async function askAboutInboxMessage(msg) {
+  if (!msg || isSending) return;
+  let full = (msg.id && inboxDetailCache.get(msg.id)) || msg;
+  if (spriteOnline && msg.id && !inboxDetailCache.has(msg.id) && !full.text) {
+    try {
+      const detail = await spriteApi.getInboxMessage(msg.id);
+      if (detail) {
+        inboxDetailCache.set(msg.id, detail);
+        full = { ...msg, ...detail };
+      }
+    } catch {
+      // fall back to summary preview
+    }
+  }
+  const { prompt, mapping } = buildRedactedEmailPrompt(full);
+  selectTab('chat');
+  await submitChatPrompt(prompt, { initialRedactionMapping: mapping });
+}
+
+function renderInboxReader() {
+  if (!inboxReaderEl) return;
+  const selectedSummary =
+    inboxState.messages.find((m) => m.id === inboxState.selectedId) || inboxState.messages[0];
+
+  if (!selectedSummary) {
+    renderEmptyState(inboxReaderEl, 'Select a message to read it here.');
+    return;
+  }
+
+  const detail = inboxDetailCache.get(selectedSummary.id) || null;
+  const merged = detail ? { ...selectedSummary, ...detail } : selectedSummary;
+
+  inboxReaderEl.replaceChildren();
+
+  const header = document.createElement('header');
+  header.className = 'inbox-reader__header';
+
+  const topRow = document.createElement('div');
+  topRow.className = 'inbox-reader__top split-heading';
+
+  const title = document.createElement('h3');
+  title.className = 'inbox-reader__subject';
+  title.textContent = merged.subject || '(No subject)';
+
+  const askBtn = document.createElement('button');
+  askBtn.type = 'button';
+  askBtn.className = 'btn-primary btn-sm inbox-ask-btn';
+  askBtn.innerHTML = `${iconMarkup('shield', 15)}<span>Ask about this</span>`;
+  askBtn.addEventListener('click', () => askAboutInboxMessage(merged));
+
+  topRow.append(title, askBtn);
+
+  const meta = document.createElement('div');
+  meta.className = 'inbox-reader__meta';
+  const fromStr = merged.from ? `From ${merged.from}` : 'Household inbox';
+  const timeStr = merged.timestamp
+    ? new Date(merged.timestamp).toLocaleString([], {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+    : '';
+  meta.innerHTML = `
+    <span>${escapeHtml(fromStr)}</span>
+    ${timeStr ? `<time datetime="${escapeHtml(merged.timestamp || '')}">${escapeHtml(timeStr)}</time>` : ''}
+  `;
+
+  header.append(topRow, meta);
+
+  const body = document.createElement('div');
+  body.className = 'inbox-reader__body';
+  if (inboxState.readerLoading && !detail) {
+    body.textContent = merged.preview
+      ? `${merged.preview}\n\nLoading full message…`
+      : 'Loading message…';
+  } else {
+    body.textContent = merged.text || merged.preview || '(Empty message body)';
+  }
+
+  inboxReaderEl.append(header, body);
+}
+
+function renderInboxView() {
+  if (!inboxStateEl || !inboxWorkspace || !inboxListEl) return;
+
+  if (inboxAddressPill) {
+    if (inboxState.address) {
+      inboxAddressPill.textContent = inboxState.address;
+      inboxAddressPill.classList.remove('hidden');
+    } else {
+      inboxAddressPill.classList.add('hidden');
+    }
+  }
+
+  if (!spriteOnline && inboxState.messages.length === 0) {
+    inboxWorkspace.classList.add('hidden');
+    inboxStateEl.classList.remove('hidden');
+    renderEmptyState(
+      inboxStateEl,
+      'Connect Sprite backend to check household mail.',
+      true
+    );
+    return;
+  }
+
+  if (inboxState.disabled) {
+    inboxWorkspace.classList.add('hidden');
+    inboxStateEl.classList.remove('hidden');
+    renderEmptyState(inboxStateEl, 'Email is turned off on this server.', true);
+    return;
+  }
+
+  if (inboxState.loading && inboxState.messages.length === 0) {
+    inboxWorkspace.classList.add('hidden');
+    inboxStateEl.classList.remove('hidden');
+    renderEmptyState(inboxStateEl, 'Checking household mail…');
+    return;
+  }
+
+  if (inboxState.error && inboxState.messages.length === 0) {
+    inboxWorkspace.classList.add('hidden');
+    inboxStateEl.classList.remove('hidden');
+    renderEmptyState(inboxStateEl, inboxState.error, true);
+    return;
+  }
+
+  if (inboxState.messages.length === 0) {
+    inboxWorkspace.classList.add('hidden');
+    inboxStateEl.classList.remove('hidden');
+    renderEmptyState(inboxStateEl, 'Your household inbox is calm — no messages yet.', true);
+    return;
+  }
+
+  inboxStateEl.classList.add('hidden');
+  inboxStateEl.replaceChildren();
+  inboxWorkspace.classList.remove('hidden');
+
+  if (
+    !inboxState.selectedId ||
+    !inboxState.messages.some((m) => m.id === inboxState.selectedId)
+  ) {
+    inboxState.selectedId = inboxState.messages[0]?.id || null;
+  }
+
+  inboxListEl.replaceChildren();
+  inboxState.messages.forEach((msg) => {
+    const active = msg.id === inboxState.selectedId;
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = `inbox-item${active ? ' inbox-item--active' : ''}`;
+    item.setAttribute('role', 'option');
+    item.setAttribute('aria-selected', String(active));
+
+    const sender = msg.from ? String(msg.from).split('<')[0].trim() || msg.from : 'Unknown sender';
+    const rel = formatRelativeTime(msg.timestamp);
+    const subj = msg.subject || '(No subject)';
+    const preview = msg.preview || '';
+
+    item.innerHTML = `
+      <div class="inbox-item__top">
+        <span class="inbox-item__from">${escapeHtml(sender)}</span>
+        <time class="inbox-item__time" datetime="${escapeHtml(msg.timestamp || '')}">${escapeHtml(rel)}</time>
+      </div>
+      <div class="inbox-item__subject">${escapeHtml(subj)}</div>
+      ${preview ? `<div class="inbox-item__preview">${escapeHtml(preview)}</div>` : ''}
+    `;
+
+    item.addEventListener('click', () => {
+      if (msg.id) {
+        selectInboxMessage(msg.id);
+      }
+    });
+    inboxListEl.append(item);
+  });
+
+  renderInboxReader();
+}
+
+async function selectInboxMessage(id) {
+  if (!id) return;
+  inboxState.selectedId = id;
+  if (inboxDetailCache.has(id)) {
+    renderInboxView();
+    return;
+  }
+  inboxState.readerLoading = true;
+  renderInboxView();
+  if (!spriteOnline) {
+    inboxState.readerLoading = false;
+    renderInboxReader();
+    return;
+  }
+  try {
+    const detail = await spriteApi.getInboxMessage(id);
+    if (detail) {
+      inboxDetailCache.set(id, detail);
+    }
+  } catch {
+    // fallback to message preview already in list
+  } finally {
+    inboxState.readerLoading = false;
+    renderInboxReader();
+  }
+}
+
+async function refreshInbox() {
+  if (!spriteOnline) {
+    inboxState.loading = false;
+    renderInboxView();
+    renderHome();
+    return;
+  }
+  inboxState.loading = true;
+  inboxState.error = null;
+  renderInboxView();
+  try {
+    const data = await spriteApi.getInbox();
+    const messages = Array.isArray(data?.messages) ? data.messages : [];
+    inboxState = {
+      ...inboxState,
+      loading: false,
+      address: data?.address || null,
+      messages,
+      disabled: false,
+      error: null,
+      selectedId:
+        inboxState.selectedId && messages.some((m) => m.id === inboxState.selectedId)
+          ? inboxState.selectedId
+          : messages[0]?.id || null,
+    };
+    renderInboxView();
+    if (inboxState.selectedId && !inboxDetailCache.has(inboxState.selectedId)) {
+      selectInboxMessage(inboxState.selectedId);
+    }
+  } catch (err) {
+    inboxState = {
+      ...inboxState,
+      loading: false,
+      disabled: err?.status === 403,
+      error:
+        err?.status === 403
+          ? 'Email is turned off on this server.'
+          : err?.detail || err?.message || 'Could not load inbox.',
+    };
+    renderInboxView();
+  }
+  renderHome();
+}
+
+// --- Reminders View (with Repeat chip) ---
 async function refreshReminders() {
   if (!spriteOnline) {
     renderEmptyState(remindersList, 'Connect Sprite backend to view & schedule reminders.');
@@ -1147,17 +2148,25 @@ async function refreshReminders() {
       renderEmptyState(remindersList, 'No reminders scheduled yet.');
     } else {
       remindersList.innerHTML = remindersData
-        .map(
-          (r) => `
+        .map((r) => {
+          const repeatLabel = formatRepeatLabel(r.repeat);
+          return `
           <div class="item-card">
             <div class="item-card__top">
               <span class="item-card__title">${escapeHtml(r.title)}</span>
-              <span class="badge badge--on-device">${escapeHtml(r.status)}</span>
+              <div class="item-card__badges">
+                ${
+                  repeatLabel
+                    ? `<span class="badge badge--private repeat-chip">${iconMarkup('repeat', 12)}<span>${escapeHtml(repeatLabel)}</span></span>`
+                    : ''
+                }
+                <span class="badge badge--on-device">${escapeHtml(r.status)}</span>
+              </div>
             </div>
             ${r.body ? `<div class="item-card__body">${escapeHtml(r.body)}</div>` : ''}
             <div class="item-card__meta">Due: ${escapeHtml(new Date(r.due_at).toLocaleString())}</div>
-          </div>`
-        )
+          </div>`;
+        })
         .join('');
     }
   } catch (err) {
@@ -1203,9 +2212,14 @@ async function refreshTimeline() {
         btn.disabled = true;
         try {
           await spriteApi.undoCheckpoint(btn.dataset.id);
-          await Promise.all([refreshMemory(), refreshReminders(), refreshTimeline()]);
+          await Promise.all([
+            refreshArtifacts(),
+            refreshMemory(),
+            refreshReminders(),
+            refreshTimeline(),
+          ]);
         } catch (err) {
-          alert(`Undo failed: ${err.message}`);
+          showToast({ message: `Undo failed: ${err.message}`, durationMs: 4500 });
           btn.disabled = false;
         }
       });
@@ -1213,6 +2227,226 @@ async function refreshTimeline() {
   } catch (err) {
     renderEmptyState(timelineList, err.message);
   }
+}
+
+// --- Skills View ---
+function renderSkillsGrid() {
+  if (!skillsGrid) return;
+  if (skillsData.length === 0) {
+    renderEmptyState(
+      skillsGrid,
+      spriteOnline
+        ? 'No household playbooks available right now.'
+        : 'Connect Sprite backend to browse reusable household playbooks.',
+      true
+    );
+    return;
+  }
+
+  skillsGrid.replaceChildren();
+  skillsData.forEach((skill) => {
+    const card = document.createElement('article');
+    card.className = 'skill-card card';
+
+    const top = document.createElement('div');
+    top.className = 'skill-card__top';
+
+    const iconBox = document.createElement('span');
+    iconBox.className = 'home-card-icon';
+    iconBox.append(createIcon(skill.icon || 'skill', 19));
+
+    const badges = document.createElement('div');
+    badges.className = 'skill-card__badges';
+    if (skill.sensitivity === 'high') {
+      const b = document.createElement('span');
+      b.className = 'badge badge--private';
+      b.textContent = 'Private / Redacted';
+      badges.append(b);
+    } else {
+      const b = document.createElement('span');
+      b.className = 'badge badge--cloud';
+      b.textContent = 'Smart hybrid';
+      badges.append(b);
+    }
+    if (Array.isArray(skill.tools) && skill.tools.length > 0) {
+      skill.tools.forEach((toolName) => {
+        const tb = document.createElement('span');
+        tb.className = 'badge badge--offline';
+        tb.textContent = toolName === 'web_search' ? 'Web search' : toolName === 'draft_email' ? 'Email draft' : toolName;
+        badges.append(tb);
+      });
+    }
+
+    top.append(iconBox, badges);
+
+    const heading = document.createElement('h3');
+    heading.className = 'skill-card__title';
+    heading.textContent = skill.title || skill.id || 'Playbook';
+
+    const desc = document.createElement('p');
+    desc.className = 'skill-card__desc';
+    desc.textContent = skill.description || '';
+
+    const footer = document.createElement('div');
+    footer.className = 'skill-card__footer';
+
+    const runBtn = document.createElement('button');
+    runBtn.type = 'button';
+    runBtn.className = 'btn-primary btn-sm skill-run-btn';
+    runBtn.innerHTML = `${iconMarkup('play', 14)}<span>Run</span>`;
+    runBtn.addEventListener('click', () => {
+      openChatWithPrompt(skill.prompt || '');
+    });
+
+    footer.append(runBtn);
+    card.append(top, heading, desc, footer);
+    skillsGrid.append(card);
+  });
+}
+
+async function refreshSkills() {
+  if (!spriteOnline) {
+    renderSkillsGrid();
+    return;
+  }
+  try {
+    const list = await spriteApi.getSkills();
+    skillsData = Array.isArray(list) ? list : [];
+  } catch {
+    // keep existing skillsData if any
+  }
+  renderSkillsGrid();
+}
+
+// --- Artifacts View (List + Markdown Preview) ---
+function renderArtifactsPreview() {
+  if (!artifactsPreviewEl) return;
+  const selected =
+    artifactsData.find((a) => a.id === selectedArtifactId) || artifactsData[0] || null;
+  if (!selected) {
+    renderEmptyState(artifactsPreviewEl, 'Select a saved item to preview it.');
+    return;
+  }
+
+  artifactsPreviewEl.replaceChildren();
+
+  const header = document.createElement('header');
+  header.className = 'artifact-preview__header split-heading';
+
+  const titleGroup = document.createElement('div');
+  titleGroup.className = 'artifact-preview__heading';
+
+  const title = document.createElement('h3');
+  title.className = 'artifact-preview__title';
+  title.textContent = selected.title || 'Saved work';
+
+  const meta = document.createElement('div');
+  meta.className = 'artifact-preview__meta';
+  const kindLabel = selected.kind || 'note';
+  const createdStr = selected.created_at
+    ? new Date(selected.created_at).toLocaleString([], {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+    : '';
+  meta.innerHTML = `
+    <span class="badge badge--private">${escapeHtml(kindLabel)}</span>
+    ${createdStr ? `<time datetime="${escapeHtml(selected.created_at || '')}">${escapeHtml(createdStr)}</time>` : ''}
+  `;
+  titleGroup.append(title, meta);
+
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'btn-secondary btn-sm';
+  copyBtn.innerHTML = `${iconMarkup('copy', 14)}<span>Copy</span>`;
+  copyBtn.addEventListener('click', async () => {
+    await copyTextToClipboard(selected.content || '');
+    showToast({ message: 'Copied artifact to clipboard.', durationMs: 2500 });
+  });
+
+  header.append(titleGroup, copyBtn);
+
+  const body = document.createElement('div');
+  body.className = 'artifact-preview__body msg__body';
+  body.innerHTML = renderMarkdown(selected.content || '');
+
+  artifactsPreviewEl.append(header, body);
+}
+
+function renderArtifactsView() {
+  if (!artifactsStateEl || !artifactsWorkspace || !artifactsListEl) return;
+
+  if (!spriteOnline && artifactsData.length === 0) {
+    artifactsWorkspace.classList.add('hidden');
+    artifactsStateEl.classList.remove('hidden');
+    renderEmptyState(
+      artifactsStateEl,
+      'Connect Sprite backend to view saved plans and notes.',
+      true
+    );
+    return;
+  }
+
+  if (artifactsData.length === 0) {
+    artifactsWorkspace.classList.add('hidden');
+    artifactsStateEl.classList.remove('hidden');
+    renderEmptyState(
+      artifactsStateEl,
+      'No saved work yet. Click Save under a non-private Chat reply to keep it here.',
+      true
+    );
+    return;
+  }
+
+  artifactsStateEl.classList.add('hidden');
+  artifactsStateEl.replaceChildren();
+  artifactsWorkspace.classList.remove('hidden');
+
+  if (!selectedArtifactId || !artifactsData.some((a) => a.id === selectedArtifactId)) {
+    selectedArtifactId = artifactsData[0]?.id || null;
+  }
+
+  artifactsListEl.replaceChildren();
+  artifactsData.forEach((art) => {
+    const active = art.id === selectedArtifactId;
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = `artifact-item${active ? ' artifact-item--active' : ''}`;
+    item.setAttribute('role', 'option');
+    item.setAttribute('aria-selected', String(active));
+
+    const rel = formatRelativeTime(art.created_at);
+    item.innerHTML = `
+      <div class="artifact-item__top">
+        <span class="badge badge--compact badge--private">${escapeHtml(art.kind || 'note')}</span>
+        <time class="artifact-item__time" datetime="${escapeHtml(art.created_at || '')}">${escapeHtml(rel)}</time>
+      </div>
+      <div class="artifact-item__title">${escapeHtml(art.title || 'Saved note')}</div>
+    `;
+    item.addEventListener('click', () => {
+      selectedArtifactId = art.id;
+      renderArtifactsView();
+    });
+    artifactsListEl.append(item);
+  });
+
+  renderArtifactsPreview();
+}
+
+async function refreshArtifacts() {
+  if (!spriteOnline) {
+    renderArtifactsView();
+    return;
+  }
+  try {
+    const list = await spriteApi.listArtifacts();
+    artifactsData = Array.isArray(list) ? list : [];
+  } catch {
+    // keep current artifactsData
+  }
+  renderArtifactsView();
 }
 
 function renderRoutingStats(remoteStats) {
@@ -1228,15 +2462,22 @@ function renderRoutingStats(remoteStats) {
     { label: 'Avg Latency (ms)', value: eff.avg_latency_ms },
   ];
 
-  routingStatsEl.innerHTML = cards
-    .map(
-      (c) => `
+  const emptyRoutingBanner =
+    eff.total_requests === 0
+      ? `<div class="empty-state"><p style="margin:0">No routed turns recorded yet — send a message in Chat to see live hybrid routing telemetry.</p></div>`
+      : '';
+
+  routingStatsEl.innerHTML =
+    emptyRoutingBanner +
+    cards
+      .map(
+        (c) => `
       <div class="stat-card">
         <div class="stat-card__label">${escapeHtml(c.label)}</div>
         <div class="stat-card__value">${escapeHtml(c.value)}</div>
       </div>`
-    )
-    .join('');
+      )
+      .join('');
 
   renderHome();
 }
@@ -1254,18 +2495,35 @@ async function refreshRoutingStats() {
   renderRoutingStats(null);
 }
 
-// --- Navigation, Mobile Drawer & Dialogs ---
+// --- Navigation, Mobile Drawer, More Sheet & Dialogs ---
 function selectTab(target) {
-  document.querySelectorAll('.tab').forEach((b) => {
-    const active = b.dataset.tab === target;
+  if (!target || !(target in VIEW_TITLES)) return;
+  currentView = target;
+
+  document.querySelectorAll('[data-view], .tab').forEach((b) => {
+    const btnView = b.dataset.view || b.dataset.tab;
+    const active = btnView === target;
     b.classList.toggle('tab--active', active);
-    b.setAttribute('aria-selected', String(active));
+    if (b.getAttribute('role') === 'tab') {
+      b.setAttribute('aria-selected', String(active));
+    }
     if (active) {
       b.setAttribute('aria-current', 'page');
     } else {
       b.removeAttribute('aria-current');
     }
   });
+
+  if (openMoreBtn) {
+    const isMoreView = MORE_VIEWS.has(target);
+    openMoreBtn.classList.toggle('tab--active', isMoreView);
+    if (isMoreView) {
+      openMoreBtn.setAttribute('aria-current', 'page');
+    } else {
+      openMoreBtn.removeAttribute('aria-current');
+    }
+  }
+
   document.querySelectorAll('.tab-pane').forEach((pane) => {
     pane.classList.toggle('tab-pane--active', pane.id === `tab-${target}`);
   });
@@ -1275,14 +2533,26 @@ function selectTab(target) {
   if (workspaceDrawer?.open) {
     workspaceDrawer.close();
   }
+  if (moreSheet?.open) {
+    moreSheet.close();
+  }
+
   if (target === 'home') renderHome();
+  if (target === 'inbox') refreshInbox();
+  if (target === 'reminders') refreshReminders();
+  if (target === 'memory') renderMemoryList();
   if (target === 'timeline') refreshTimeline();
+  if (target === 'skills') refreshSkills();
+  if (target === 'artifacts') refreshArtifacts();
   if (target === 'routing') refreshRoutingStats();
 }
 
 function openSettingsModal() {
   if (workspaceDrawer?.open) {
     workspaceDrawer.close();
+  }
+  if (moreSheet?.open) {
+    moreSheet.close();
   }
   syncSettingsModal();
   if (settingsDialog && typeof settingsDialog.showModal === 'function') {
@@ -1309,6 +2579,26 @@ if (openMenuBtn && workspaceDrawer) {
   });
 }
 
+if (openMoreBtn && moreSheet) {
+  openMoreBtn.addEventListener('click', () => {
+    updateSidebarMode();
+    if (typeof moreSheet.showModal === 'function') {
+      moreSheet.showModal();
+      openMoreBtn.setAttribute('aria-expanded', 'true');
+    }
+  });
+
+  moreSheet.addEventListener('close', () => {
+    openMoreBtn.setAttribute('aria-expanded', 'false');
+  });
+
+  moreSheet.addEventListener('click', (e) => {
+    if (e.target === moreSheet) {
+      moreSheet.close();
+    }
+  });
+}
+
 if (settingsDialog) {
   settingsDialog.addEventListener('click', (e) => {
     if (e.target === settingsDialog) {
@@ -1319,9 +2609,14 @@ if (settingsDialog) {
 
 openSettingsBtn?.addEventListener('click', openSettingsModal);
 drawerSettingsBtn?.addEventListener('click', openSettingsModal);
+moreSettingsBtn?.addEventListener('click', openSettingsModal);
 
-document.addEventListener('click', () => {
+document.addEventListener('click', (e) => {
   closeAllHomeMenus();
+  const viewTrigger = e.target?.closest?.('[data-view]');
+  if (viewTrigger && !viewTrigger.dataset.navBound && viewTrigger.dataset.view) {
+    selectTab(viewTrigger.dataset.view);
+  }
 });
 
 document.addEventListener('keydown', (e) => {
@@ -1357,7 +2652,13 @@ chatSearchInput?.addEventListener('input', applyChatSearchFilter);
 homeRefreshBtn?.addEventListener('click', () => {
   refreshOnDeviceChip();
   if (spriteOnline) {
-    Promise.all([refreshMemory(), refreshReminders(), refreshRoutingStats()]);
+    Promise.all([
+      refreshMemory(),
+      refreshReminders(),
+      refreshRoutingStats(),
+      refreshWeather(),
+      refreshInbox(),
+    ]);
   } else {
     checkSpriteHealth();
   }
@@ -1385,9 +2686,16 @@ document.querySelectorAll('.sample-chip').forEach((chip) => {
   });
 });
 
-document.querySelectorAll('.tab').forEach((tabBtn) => {
-  tabBtn.addEventListener('click', () => {
-    selectTab(tabBtn.dataset.tab);
+new Set([
+  ...document.querySelectorAll('[data-view]'),
+  ...document.querySelectorAll('.tab'),
+]).forEach((navBtn) => {
+  navBtn.dataset.navBound = 'true';
+  navBtn.addEventListener('click', () => {
+    const view = navBtn.dataset.view || navBtn.dataset.tab;
+    if (view) {
+      selectTab(view);
+    }
   });
 });
 
@@ -1432,13 +2740,21 @@ memoryForm.addEventListener('submit', async (e) => {
     savePrivateMemory(updated);
     renderMemoryList();
     updateEmberState('remembering', { revertAfterMs: 1500 });
+    showToast({ message: `Saved private note "${key}" on this device.`, durationMs: 3200 });
   } else {
     try {
-      await spriteApi.putMemory({ key, value, tags, private: false });
+      const saved = await spriteApi.putMemory({ key, value, tags, private: false });
       await Promise.all([refreshMemory(), refreshTimeline()]);
       updateEmberState('remembering', { revertAfterMs: 1500 });
+      showToast({
+        message: `Synced note "${key}"`,
+        checkpointId: saved?.checkpoint_id || null,
+      });
     } catch (err) {
-      alert(`Could not sync note to Sprite: ${err.message}`);
+      showToast({
+        message: `Could not sync note: ${err?.detail || err?.message || 'Sprite offline'}`,
+        durationMs: 4500,
+      });
       return;
     }
   }
@@ -1454,21 +2770,38 @@ reminderForm.addEventListener('submit', async (e) => {
   const title = remTitle.value.trim();
   const body = remBody.value.trim();
   const dueLocal = remDue.value;
+  const repeat = remRepeat ? remRepeat.value || 'none' : 'none';
   if (!title || !dueLocal) return;
 
   try {
     const dueIso = new Date(dueLocal).toISOString();
-    await spriteApi.createReminder({ title, body, due_at: dueIso });
+    const created = await spriteApi.createReminder({
+      title,
+      body,
+      due_at: dueIso,
+      repeat,
+    });
     remTitle.value = '';
     remBody.value = '';
+    if (remRepeat) remRepeat.value = 'none';
     await Promise.all([refreshReminders(), refreshTimeline()]);
+    showToast({
+      message: `Scheduled "${title}"`,
+      checkpointId: created?.checkpoint_id || null,
+    });
   } catch (err) {
-    alert(`Could not schedule reminder: ${err.message}`);
+    showToast({
+      message: `Could not schedule reminder: ${err?.detail || err?.message || 'Sprite offline'}`,
+      durationMs: 4500,
+    });
   }
 });
 
-refreshTimelineBtn.addEventListener('click', refreshTimeline);
-refreshRoutingBtn.addEventListener('click', refreshRoutingStats);
+refreshInboxBtn?.addEventListener('click', refreshInbox);
+refreshTimelineBtn?.addEventListener('click', refreshTimeline);
+refreshSkillsBtn?.addEventListener('click', refreshSkills);
+refreshArtifactsBtn?.addEventListener('click', refreshArtifacts);
+refreshRoutingBtn?.addEventListener('click', refreshRoutingStats);
 
 window.addEventListener('online', () => {
   updateOnlineStatus();
@@ -1488,7 +2821,7 @@ async function boot() {
   initEmberMascots();
   initDefaultDueTime();
   updateOnlineStatus();
-  renderMemoryList();
+  renderAllEmptyFallbacks();
   renderRoutingStats(null);
   renderHome();
 
