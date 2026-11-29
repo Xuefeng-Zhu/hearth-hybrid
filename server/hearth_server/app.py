@@ -17,6 +17,7 @@ from .tools import ConnectorTools, ToolError, weather
 from pathlib import Path as _Path
 import json as _json
 import os
+import hmac
 _SKILLS = _Path(__file__).resolve().parents[2] / 'shared' / 'skills.json'
 from .service import ApiError, HearthService
 
@@ -60,7 +61,7 @@ class HearthRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Firebase-AppCheck")
+        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Firebase-AppCheck, X-Hearth-Key")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
         self.end_headers()
         self.wfile.write(raw)
@@ -112,6 +113,9 @@ class HearthRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if method == "POST" and path == "/v1/devices":
+                expected = os.environ.get("HEARTH_REGISTRATION_KEY", "")
+                if expected and not hmac.compare_digest(self.headers.get("X-Hearth-Key", ""), expected):
+                    raise ApiError(401, "Registration key required.")
                 result = self.server.service.register_device(self._read_json())
                 self._send_json(201, result)
                 return

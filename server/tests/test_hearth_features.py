@@ -53,3 +53,24 @@ del TestServerAPI
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRegistrationKey(unittest.TestCase):
+    def test_key_required_when_set(self) -> None:
+        import http.client, json, os, tempfile, threading
+        from hearth_server.app import create_server
+        os.environ["HEARTH_REGISTRATION_KEY"] = "k-test"
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                srv = create_server(host="127.0.0.1", port=0, db_path=f"{d}/t.db", start_scheduler=False)
+                t = threading.Thread(target=srv.serve_forever, daemon=True); t.start()
+                def reg(headers):
+                    c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+                    c.request("POST", "/v1/devices", body=json.dumps({"platform": "web"}), headers={"Content-Type": "application/json", **headers})
+                    r = c.getresponse(); r.read(); c.close(); return r.status
+                self.assertEqual(reg({}), 401)
+                self.assertEqual(reg({"X-Hearth-Key": "wrong"}), 401)
+                self.assertEqual(reg({"X-Hearth-Key": "k-test"}), 201)
+                srv.shutdown(); srv.server_close()
+        finally:
+            del os.environ["HEARTH_REGISTRATION_KEY"]
