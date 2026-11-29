@@ -101,8 +101,18 @@ public protocol HybridAIProviding: Sendable {
     func generate(role: AIModelRole, prompt: String) async throws -> AIGenerationOutput
 }
 
+/// Internal extension protocol for cloud-only (`PREFER_IN_CLOUD`) function calling.
+/// Never used for `.classifier`, `.local` (`ONLY_ON_DEVICE`), `.hybrid`, `keepOnDevice`, or `offline`.
+protocol CloudToolCapableAI: HybridAIProviding {
+    func generateCloudWithTools(
+        prompt: String,
+        spriteClient: SpriteClient?,
+        toolsStatus: ToolsStatus?
+    ) async throws -> CloudToolTurnResult
+}
+
 /// Production implementation backed by Firebase AI Logic SDK (v12.13.0+) + Apple Foundation Models.
-public final class FirebaseHybridAI: HybridAIProviding {
+public final class FirebaseHybridAI: HybridAIProviding, CloudToolCapableAI {
     /// Cloud model matching `web/src/firebase.js` (billing-not-required tier).
     /// Can be overridden via Info.plist key `CLOUD_MODEL`.
     public static let defaultCloudModelName = "gemini-3.8-flash"
@@ -115,7 +125,7 @@ public final class FirebaseHybridAI: HybridAIProviding {
     {"sensitive": boolean, "complexity": "low"|"high", "needs_world_knowledge": boolean}. \
     Mark sensitive=true for personal names, health/medical info, money/bills, addresses, phones, emails, or codes. \
     Mark complexity="high" for multi-day planning, budgets, comparisons, or detailed itineraries. \
-    Mark needs_world_knowledge=true for current facts, weather, hours, news, or external lookup.
+    Mark needs_world_knowledge=true for current facts, weather, hours, news, web search, drafting/sending email, or external lookup.
     """
 
     private static let emberSystemPrompt = """
@@ -123,6 +133,12 @@ public final class FirebaseHybridAI: HybridAIProviding {
     Give clear, actionable answers for notes, reminders, family schedules, and household planning. \
     If the prompt contains privacy placeholders like [PERSON_1], [HEALTH_1], [MONEY_1], [ADDRESS_1], [PHONE_1], or [EMAIL_1], \
     keep those exact placeholder tokens intact in your response so the device can restore them locally.
+    """
+
+    private static let cloudSystemPrompt = """
+    \(emberSystemPrompt) \
+    When web_search is available, use it for live facts, local places, hours, weather, news, or links. \
+    When draft_email is available and the user asks to write or send an email to a recipient, call draft_email so the user can review and confirm sending in the app.
     """
 
     public init(cloudModelName: String? = nil) {
@@ -227,5 +243,29 @@ public final class FirebaseHybridAI: HybridAIProviding {
         }
 
         return AIGenerationOutput(text: trimmed, ranOn: inferredSide)
+    }
+
+    func generateCloudWithTools(
+        prompt: String,
+        spriteClient: SpriteClient?,
+        toolsStatus: ToolsStatus?
+    ) async throws -> CloudToolTurnResult {
+        guard isConfigured else {
+            throw HybridAIError.firebaseNotConfigured
+        }
+
+        let tools = CloudFunctionCalling.buildTools(for: toolsStatus)
+        guard !tools.isEmpty, let spriteClient else {
+            let plain = try await generate(role: .cloud, prompt: prompt)
+            return CloudToolTurnResult(text: plain.text, ranOn: plain.ranOn)
+        }
+
+        return try await CloudFunctionCalling.runCloudChatWithTools(
+            cloudModelName: cloudModelName,
+            systemPrompt: Self.cloudSystemPrompt,
+            prompt: prompt,
+            spriteClient: spriteClient,
+            toolsStatus: toolsStatus
+        )
     }
 }

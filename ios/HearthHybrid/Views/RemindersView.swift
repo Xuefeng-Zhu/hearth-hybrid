@@ -1,4 +1,25 @@
+import Helpers
 import SwiftUI
+
+private enum ReminderRepeatOption: String, CaseIterable, Identifiable {
+    case none
+    case daily
+    case weekdays
+    case weekly
+    case monthly
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .none: return "Does not repeat"
+        case .daily: return "Daily"
+        case .weekdays: return "Weekdays"
+        case .weekly: return "Weekly"
+        case .monthly: return "Monthly"
+        }
+    }
+}
 
 /// Scheduled reminders synced through the Sprite API, with strictly on-device prep summaries,
 /// styled with Hearth's paper cards, 1pt borders, and plum controls.
@@ -8,6 +29,7 @@ struct RemindersView: View {
     @State private var titleText: String = ""
     @State private var bodyText: String = ""
     @State private var dueDate: Date = Date().addingTimeInterval(3600)
+    @State private var repeatSelection: ReminderRepeatOption = .none
     @State private var isScheduling: Bool = false
 
     private var showingPrepSheet: Binding<Bool> {
@@ -143,6 +165,22 @@ struct RemindersView: View {
             .tint(EmberTheme.accent)
 
             HStack {
+                Text("Repeat")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EmberTheme.secondaryText)
+
+                Spacer()
+
+                Picker("Repeat", selection: $repeatSelection) {
+                    ForEach(ReminderRepeatOption.allCases) { option in
+                        Text(option.label).tag(option)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(EmberTheme.accent)
+            }
+
+            HStack {
                 Spacer()
                 Button {
                     Task { await schedule() }
@@ -226,12 +264,32 @@ struct RemindersView: View {
 
     @ViewBuilder
     private func reminderCard(_ reminder: SpriteReminder) -> some View {
+        let repeatLabel = HearthHelpers.formatRepeatLabel(reminder.repeatRule)
+
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(spacing: 6) {
                 Text(reminder.title)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(EmberTheme.text)
-                Spacer()
+                Spacer(minLength: 4)
+
+                if !repeatLabel.isEmpty {
+                    HStack(spacing: 4) {
+                        Image(systemName: "repeat")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(repeatLabel)
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(EmberTheme.badgePrivateBG, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(EmberTheme.badgePrivateBorder, lineWidth: 1)
+                    )
+                    .foregroundStyle(EmberTheme.badgePrivateFG)
+                }
+
                 RouteBadgeView(
                     label: reminder.status.capitalized,
                     style: reminder.status == "cancelled" ? .offlineFallback : .onDevice
@@ -332,12 +390,14 @@ struct RemindersView: View {
         let ok = await viewModel.scheduleReminder(
             title: titleText,
             body: bodyText,
-            dueAt: dueDate
+            dueAt: dueDate,
+            repeatRule: repeatSelection.rawValue
         )
         if ok {
             titleText = ""
             bodyText = ""
             dueDate = Date().addingTimeInterval(3600)
+            repeatSelection = .none
         }
     }
 

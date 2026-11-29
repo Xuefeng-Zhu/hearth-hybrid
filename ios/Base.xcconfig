@@ -1,0 +1,3 @@
+// Default Hearth build settings; overridden locally if optional Secrets.xcconfig is present.
+HEARTH_KEY =
+#include? "Secrets.xcconfig"

@@ -4,6 +4,7 @@ import SwiftUI
 /// private notes stay encrypted on device; non-private notes sync through the Sprite backend.
 struct MemoryView: View {
     @Bindable var viewModel: HearthViewModel
+    var onBack: (() -> Void)? = nil
 
     @State private var keyText: String = ""
     @State private var tagsText: String = ""
@@ -18,27 +19,24 @@ struct MemoryView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                HearthTopBar(title: "Memory", viewModel: viewModel)
+        VStack(spacing: 0) {
+            HearthTopBar(title: "Memory", viewModel: viewModel, onBack: onBack)
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        sectionIntro
-                        addNoteCard
-                        notesSection
-                    }
-                    .padding(16)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    sectionIntro
+                    addNoteCard
+                    notesSection
                 }
-                .scrollDismissesKeyboard(.interactively)
-                .refreshable {
-                    await viewModel.refreshSprite()
-                }
+                .padding(16)
             }
-            .background(EmberTheme.canvas)
-            .navigationTitle("Memory")
-            .toolbar(.hidden, for: .navigationBar)
+            .scrollDismissesKeyboard(.interactively)
+            .refreshable {
+                await viewModel.refreshSprite()
+            }
         }
+        .background(EmberTheme.canvas)
+        .toolbar(.hidden, for: .navigationBar)
     }
 
     // MARK: - Header & Section Intro

@@ -14,9 +14,11 @@ public enum FallbackClassifier {
         // Street address
         (#"\b\d{1,5}\s+(?:[A-Z][a-zA-Z0-9]+\s+){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Place|Pl)\.?\b"#, false),
         // Health, financial, and household secret keywords
-        (#"\b(?:asthma|diabetes|adhd|eczema|migraine|anxiety|depression|peanut allergy|shellfish allergy|gluten intolerance|lactose intolerance|high blood pressure|hypertension|albuterol|insulin|amoxicillin|ibuprofen|epipen|inhaler|zoloft|adderall|ritalin|metformin|lisinopril|prescription|biopsy|mri|therapy|doctor|pediatrician|medication|diagnosis|symptoms|ssn|social security|bank account|routing number|password|pin code|door code|alarm code|salary|mortgage|tuition|daycare bill|medical bill|private)\b"#, true),
+        (#"\b(?:asthma|diabetes|adhd|eczema|migraine|anxiety|depression|peanut allergy|shellfish allergy|gluten intolerance|lactose intolerance|high blood pressure|hypertension|albuterol|insulin|amoxicillin|ibuprofen|epipen|inhaler|zoloft|adderall|ritalin|metformin|lisinopril|prescription|biopsy|mri|therapy|doctor|pediatrician|medication|diagnosis|symptoms|ssn|social security|bank account|routing number|password|pin code|door code|alarm code|salary|mortgage|tuition|daycare bill|medical bill|privat(?:e|ely))\b"#, true),
         // Titled person name
         (#"\b(?:Dr|Mr|Mrs|Ms|Prof)\.?\s+[A-Z][a-z]+"#, false),
+        // Pre-redacted privacy placeholders
+        (#"\[(?:EMAIL|PHONE|ADDRESS|MONEY|HEALTH|PERSON)_\d+\]"#, false),
     ]
 
     private static let highComplexityPatterns: [(pattern: String, caseInsensitive: Bool)] = [
@@ -24,7 +26,7 @@ public enum FallbackClassifier {
     ]
 
     private static let worldKnowledgePatterns: [(pattern: String, caseInsensitive: Bool)] = [
-        (#"\b(?:weather|forecast|news|current|today's|latest|hours for|open now|directions to|flight|traffic|stock price|who won|what year|history of|capital of|best restaurants|near me|recipes? for|how far is)\b"#, true),
+        (#"\b(?:weather|forecast|news|current|today's|latest|hours for|open now|directions to|flight|traffic|stock price|who won|what year|history of|capital of|best restaurants|near me|recipes? for|how far is|search the web|web search|look up online|(?:draft|send|write)\s+an?\s+(?:[\w,]+\s+){0,3}email)\b"#, true),
     ]
 
     /// Classify a prompt deterministically using local keyword/regex rules.

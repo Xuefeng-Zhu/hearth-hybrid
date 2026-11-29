@@ -29,7 +29,9 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>SPRITE_URL</key>
-	<string>http://localhost:8080</string>
+	<string>https://hearth-hybrid-b6wgc.sprites.app</string>
+	<key>HEARTH_KEY</key>
+	<string>$(HEARTH_KEY)</string>
 	<key>CLOUD_MODEL</key>
 	<string>gemini-3.8-flash</string>
 	<key>NSAppTransportSecurity</key>

@@ -1,8 +1,8 @@
 import Foundation
 
-// MARK: - Sprite API DTOs (`shared/api.openapi.yaml`)
+// MARK: - Sprite API DTOs (`shared/api.openapi.yaml` + Hearth-parity endpoints)
 
-struct DeviceCredentials: Codable, Sendable {
+struct DeviceCredentials: Codable, Sendable, Equatable {
     let deviceID: String
     let token: String
     let platform: String
@@ -13,6 +13,21 @@ struct DeviceCredentials: Codable, Sendable {
         case token
         case platform
         case createdAt = "created_at"
+    }
+
+    init(deviceID: String, token: String, platform: String = "ios", createdAt: String = "") {
+        self.deviceID = deviceID
+        self.token = token
+        self.platform = platform
+        self.createdAt = createdAt
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.deviceID = try c.decode(String.self, forKey: .deviceID)
+        self.token = try c.decode(String.self, forKey: .token)
+        self.platform = try c.decodeIfPresent(String.self, forKey: .platform) ?? "ios"
+        self.createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
     }
 }
 
@@ -29,6 +44,21 @@ struct SyncedMemoryNote: Codable, Sendable, Identifiable, Equatable {
         case tags
         case updatedAt = "updated_at"
     }
+
+    init(key: String, value: String, tags: [String] = [], updatedAt: String = "") {
+        self.key = key
+        self.value = value
+        self.tags = tags
+        self.updatedAt = updatedAt
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.key = try c.decode(String.self, forKey: .key)
+        self.value = try c.decodeIfPresent(String.self, forKey: .value) ?? ""
+        self.tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        self.updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+    }
 }
 
 struct SpriteReminder: Codable, Sendable, Identifiable, Equatable {
@@ -40,6 +70,7 @@ struct SpriteReminder: Codable, Sendable, Identifiable, Equatable {
     let status: String
     let createdAt: String
     let sentAt: String?
+    let repeatRule: String
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -50,6 +81,45 @@ struct SpriteReminder: Codable, Sendable, Identifiable, Equatable {
         case status
         case createdAt = "created_at"
         case sentAt = "sent_at"
+        case repeatRule = "repeat"
+    }
+
+    init(
+        id: String,
+        deviceID: String = "",
+        title: String,
+        body: String = "",
+        dueAt: String,
+        status: String = "scheduled",
+        createdAt: String = "",
+        sentAt: String? = nil,
+        repeatRule: String = "none"
+    ) {
+        self.id = id
+        self.deviceID = deviceID
+        self.title = title
+        self.body = body
+        self.dueAt = dueAt
+        self.status = status
+        self.createdAt = createdAt
+        self.sentAt = sentAt
+        self.repeatRule = repeatRule
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.deviceID = try c.decodeIfPresent(String.self, forKey: .deviceID) ?? ""
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.body = try c.decodeIfPresent(String.self, forKey: .body) ?? ""
+        self.dueAt = try c.decodeIfPresent(String.self, forKey: .dueAt) ?? ""
+        self.status = try c.decodeIfPresent(String.self, forKey: .status) ?? "scheduled"
+        self.createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        self.sentAt = try c.decodeIfPresent(String.self, forKey: .sentAt)
+        let rawRepeat = try c.decodeIfPresent(String.self, forKey: .repeatRule)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        self.repeatRule = (rawRepeat?.isEmpty == false) ? rawRepeat! : "none"
     }
 }
 
@@ -72,6 +142,18 @@ struct TimelineEvent: Codable, Sendable, Identifiable, Equatable {
         case summary
         case undone
         case createdAt = "created_at"
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.deviceID = try c.decodeIfPresent(String.self, forKey: .deviceID) ?? ""
+        self.action = try c.decodeIfPresent(String.self, forKey: .action) ?? ""
+        self.entityType = try c.decodeIfPresent(String.self, forKey: .entityType) ?? ""
+        self.entityID = try c.decodeIfPresent(String.self, forKey: .entityID) ?? ""
+        self.summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        self.undone = try c.decodeIfPresent(Bool.self, forKey: .undone) ?? false
+        self.createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
     }
 }
 
@@ -111,12 +193,502 @@ struct RouteLogStats: Codable, Sendable, Equatable {
         case tokensSentCloud = "tokens_sent_cloud"
         case avgLatencyMs = "avg_latency_ms"
     }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.totalRequests = try c.decodeIfPresent(Int.self, forKey: .totalRequests) ?? 0
+        self.byActualSide = try c.decodeIfPresent([String: Int].self, forKey: .byActualSide) ?? [:]
+        self.byIntendedRoute = try c.decodeIfPresent([String: Int].self, forKey: .byIntendedRoute) ?? [:]
+        self.byPlatform = try c.decodeIfPresent([String: Int].self, forKey: .byPlatform) ?? [:]
+        self.tokensKeptLocal = try c.decodeIfPresent(Int.self, forKey: .tokensKeptLocal) ?? 0
+        self.tokensSentCloud = try c.decodeIfPresent(Int.self, forKey: .tokensSentCloud) ?? 0
+        self.avgLatencyMs = try c.decodeIfPresent(Double.self, forKey: .avgLatencyMs) ?? 0.0
+    }
 }
+
+// MARK: - Weather DTOs (`GET /v1/weather`)
+
+struct WeatherCurrent: Codable, Sendable, Equatable {
+    let temperature: Double?
+    let weatherCode: Int?
+    let windSpeed: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case temperature = "temperature_2m"
+        case weatherCode = "weather_code"
+        case windSpeed = "wind_speed_10m"
+    }
+}
+
+struct WeatherForecastDay: Codable, Sendable, Identifiable, Equatable {
+    var id: String { date }
+    let date: String
+    let tempMax: Double?
+    let tempMin: Double?
+    let weatherCode: Int?
+    let precipProbMax: Int?
+}
+
+struct WeatherResponse: Codable, Sendable, Equatable {
+    let current: WeatherCurrent?
+    let daily: [WeatherForecastDay]
+    let tempUnit: String
+    let windUnit: String
+    let timezone: String
+    let source: String
+
+    private struct RawUnits: Decodable {
+        let temperature2m: String?
+        let windSpeed10m: String?
+
+        enum CodingKeys: String, CodingKey {
+            case temperature2m = "temperature_2m"
+            case windSpeed10m = "wind_speed_10m"
+        }
+    }
+
+    private struct RawDaily: Decodable {
+        let time: [String]?
+        let temperatureMax: [Double?]?
+        let temperatureMin: [Double?]?
+        let weatherCode: [Int?]?
+        let precipProbMax: [Int?]?
+
+        enum CodingKeys: String, CodingKey {
+            case time
+            case temperatureMax = "temperature_2m_max"
+            case temperatureMin = "temperature_2m_min"
+            case weatherCode = "weather_code"
+            case precipProbMax = "precipitation_probability_max"
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case units
+        case current
+        case daily
+        case timezone
+        case source
+    }
+
+    init(
+        current: WeatherCurrent?,
+        daily: [WeatherForecastDay] = [],
+        tempUnit: String = "°F",
+        windUnit: String = "mph",
+        timezone: String = "",
+        source: String = "open-meteo.com"
+    ) {
+        self.current = current
+        self.daily = daily
+        self.tempUnit = tempUnit
+        self.windUnit = windUnit
+        self.timezone = timezone
+        self.source = source
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let units = try c.decodeIfPresent(RawUnits.self, forKey: .units)
+        let rawTempUnit = units?.temperature2m?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawWindUnit = units?.windSpeed10m?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.tempUnit = rawTempUnit.isEmpty ? "°F" : rawTempUnit
+        self.windUnit = rawWindUnit.isEmpty ? "mph" : rawWindUnit
+        self.current = try c.decodeIfPresent(WeatherCurrent.self, forKey: .current)
+        self.timezone = try c.decodeIfPresent(String.self, forKey: .timezone) ?? ""
+        self.source = try c.decodeIfPresent(String.self, forKey: .source) ?? "open-meteo.com"
+
+        if let rawDaily = try c.decodeIfPresent(RawDaily.self, forKey: .daily),
+           let times = rawDaily.time
+        {
+            var days: [WeatherForecastDay] = []
+            days.reserveCapacity(times.count)
+            for (idx, dateStr) in times.enumerated() {
+                let maxVal = (rawDaily.temperatureMax?.indices.contains(idx) == true) ? rawDaily.temperatureMax?[idx] : nil
+                let minVal = (rawDaily.temperatureMin?.indices.contains(idx) == true) ? rawDaily.temperatureMin?[idx] : nil
+                let codeVal = (rawDaily.weatherCode?.indices.contains(idx) == true) ? rawDaily.weatherCode?[idx] : nil
+                let precipVal = (rawDaily.precipProbMax?.indices.contains(idx) == true) ? rawDaily.precipProbMax?[idx] : nil
+                days.append(
+                    WeatherForecastDay(
+                        date: dateStr,
+                        tempMax: maxVal,
+                        tempMin: minVal,
+                        weatherCode: codeVal,
+                        precipProbMax: precipVal
+                    )
+                )
+            }
+            self.daily = days
+        } else {
+            self.daily = []
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(current, forKey: .current)
+        try c.encode(timezone, forKey: .timezone)
+        try c.encode(source, forKey: .source)
+    }
+}
+
+// MARK: - Inbox DTOs (`GET /v1/inbox`, `GET /v1/inbox/{id}`)
+
+struct InboxMessageSummary: Codable, Sendable, Identifiable, Equatable {
+    let id: String
+    let threadID: String
+    let from: String
+    let subject: String
+    let preview: String
+    let timestamp: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case threadID = "thread_id"
+        case from
+        case subject
+        case preview
+        case timestamp
+    }
+
+    init(
+        id: String,
+        threadID: String = "",
+        from: String = "",
+        subject: String = "",
+        preview: String = "",
+        timestamp: String = ""
+    ) {
+        self.id = id
+        self.threadID = threadID
+        self.from = from
+        self.subject = subject
+        self.preview = preview
+        self.timestamp = timestamp
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.threadID = try c.decodeIfPresent(String.self, forKey: .threadID) ?? ""
+        self.from = try c.decodeIfPresent(String.self, forKey: .from) ?? ""
+        self.subject = try c.decodeIfPresent(String.self, forKey: .subject) ?? ""
+        self.preview = try c.decodeIfPresent(String.self, forKey: .preview) ?? ""
+        self.timestamp = try c.decodeIfPresent(String.self, forKey: .timestamp) ?? ""
+    }
+}
+
+struct InboxResponse: Codable, Sendable, Equatable {
+    let address: String?
+    let messages: [InboxMessageSummary]
+
+    init(address: String? = nil, messages: [InboxMessageSummary] = []) {
+        self.address = address
+        self.messages = messages
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.address = try c.decodeIfPresent(String.self, forKey: .address)
+        self.messages = try c.decodeIfPresent([InboxMessageSummary].self, forKey: .messages) ?? []
+    }
+}
+
+struct InboxMessageDetail: Codable, Sendable, Identifiable, Equatable {
+    let id: String
+    let from: String
+    let subject: String
+    let text: String
+    let timestamp: String
+
+    init(
+        id: String,
+        from: String = "",
+        subject: String = "",
+        text: String = "",
+        timestamp: String = ""
+    ) {
+        self.id = id
+        self.from = from
+        self.subject = subject
+        self.text = text
+        self.timestamp = timestamp
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        self.from = try c.decodeIfPresent(String.self, forKey: .from) ?? ""
+        self.subject = try c.decodeIfPresent(String.self, forKey: .subject) ?? ""
+        self.text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        self.timestamp = try c.decodeIfPresent(String.self, forKey: .timestamp) ?? ""
+    }
+}
+
+// MARK: - Skills & Artifacts DTOs (`GET /v1/skills`, `GET/POST /v1/artifacts`)
+
+struct HearthSkill: Codable, Sendable, Identifiable, Equatable {
+    let id: String
+    let title: String
+    let icon: String
+    let description: String
+    let sensitivity: String
+    let tools: [String]
+    let prompt: String
+
+    init(
+        id: String,
+        title: String,
+        icon: String = "sparkles",
+        description: String = "",
+        sensitivity: String = "low",
+        tools: [String] = [],
+        prompt: String = ""
+    ) {
+        self.id = id
+        self.title = title
+        self.icon = icon
+        self.description = description
+        self.sensitivity = sensitivity
+        self.tools = tools
+        self.prompt = prompt
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedID = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        self.id = decodedID.isEmpty ? UUID().uuidString : decodedID
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? self.id
+        let rawIcon = try c.decodeIfPresent(String.self, forKey: .icon) ?? "skill"
+        self.icon = rawIcon.isEmpty ? "skill" : rawIcon
+        self.description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        let rawSens = try c.decodeIfPresent(String.self, forKey: .sensitivity) ?? "low"
+        self.sensitivity = rawSens.isEmpty ? "low" : rawSens
+        self.tools = try c.decodeIfPresent([String].self, forKey: .tools) ?? []
+        self.prompt = try c.decodeIfPresent(String.self, forKey: .prompt) ?? ""
+    }
+}
+
+struct HearthArtifact: Codable, Sendable, Identifiable, Equatable {
+    let id: String
+    let deviceID: String
+    let title: String
+    let kind: String
+    let content: String
+    let createdAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case deviceID = "device_id"
+        case title
+        case kind
+        case content
+        case createdAt = "created_at"
+    }
+
+    init(
+        id: String,
+        deviceID: String = "",
+        title: String,
+        kind: String = "note",
+        content: String,
+        createdAt: String = ""
+    ) {
+        self.id = id
+        self.deviceID = deviceID
+        self.title = title
+        self.kind = kind
+        self.content = content
+        self.createdAt = createdAt
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        self.deviceID = try c.decodeIfPresent(String.self, forKey: .deviceID) ?? ""
+        let rawTitle = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.title = rawTitle.isEmpty ? "Saved note" : rawTitle
+        let rawKind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "note"
+        self.kind = rawKind.isEmpty ? "note" : rawKind
+        self.content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+        self.createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+    }
+}
+
+struct CreatedArtifactResponse: Codable, Sendable, Equatable {
+    let artifact: HearthArtifact
+    let checkpointID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case artifact
+        case checkpointID = "checkpoint_id"
+    }
+}
+
+// MARK: - Connector Tools DTOs (`GET /v1/tools`, `POST /v1/tools/web_search`, `POST /v1/tools/send_email`)
+
+struct ToolsStatus: Codable, Sendable, Equatable {
+    let webSearchAvailable: Bool
+    let webSearchProvider: String?
+    let sendEmailAvailable: Bool
+    let sendEmailRequiresConfirmation: Bool
+
+    private struct WebSearchDescriptor: Codable {
+        let available: Bool?
+        let provider: String?
+    }
+
+    private struct SendEmailDescriptor: Codable {
+        let available: Bool?
+        let requiresConfirmation: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case available
+            case requiresConfirmation = "requires_confirmation"
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case webSearch = "web_search"
+        case sendEmail = "send_email"
+    }
+
+    init(
+        webSearchAvailable: Bool = false,
+        webSearchProvider: String? = nil,
+        sendEmailAvailable: Bool = false,
+        sendEmailRequiresConfirmation: Bool = true
+    ) {
+        self.webSearchAvailable = webSearchAvailable
+        self.webSearchProvider = webSearchProvider
+        self.sendEmailAvailable = sendEmailAvailable
+        self.sendEmailRequiresConfirmation = sendEmailRequiresConfirmation
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let web = try c.decodeIfPresent(WebSearchDescriptor.self, forKey: .webSearch)
+        let mail = try c.decodeIfPresent(SendEmailDescriptor.self, forKey: .sendEmail)
+        self.webSearchAvailable = web?.available ?? false
+        self.webSearchProvider = web?.provider
+        self.sendEmailAvailable = mail?.available ?? false
+        self.sendEmailRequiresConfirmation = mail?.requiresConfirmation ?? true
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(
+            WebSearchDescriptor(available: webSearchAvailable, provider: webSearchProvider),
+            forKey: .webSearch
+        )
+        try c.encode(
+            SendEmailDescriptor(available: sendEmailAvailable, requiresConfirmation: sendEmailRequiresConfirmation),
+            forKey: .sendEmail
+        )
+    }
+}
+
+struct WebSearchItem: Codable, Sendable, Identifiable, Equatable {
+    var id: String { url }
+    let title: String
+    let url: String
+    let snippet: String
+    let published: String?
+
+    init(title: String, url: String, snippet: String = "", published: String? = nil) {
+        self.title = title
+        self.url = url
+        self.snippet = snippet
+        self.published = published
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedURL = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        self.url = decodedURL
+        let decodedTitle = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.title = decodedTitle.isEmpty ? decodedURL : decodedTitle
+        self.snippet = try c.decodeIfPresent(String.self, forKey: .snippet) ?? ""
+        self.published = try c.decodeIfPresent(String.self, forKey: .published)
+    }
+}
+
+struct WebSearchResponse: Codable, Sendable, Equatable {
+    let provider: String?
+    let query: String
+    let results: [WebSearchItem]
+
+    init(provider: String? = "exa", query: String, results: [WebSearchItem] = []) {
+        self.provider = provider
+        self.query = query
+        self.results = results
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.provider = try c.decodeIfPresent(String.self, forKey: .provider)
+        self.query = try c.decodeIfPresent(String.self, forKey: .query) ?? ""
+        let rawResults = try c.decodeIfPresent([WebSearchItem].self, forKey: .results) ?? []
+        self.results = rawResults.filter { !$0.url.isEmpty }
+    }
+}
+
+struct SendEmailResponse: Codable, Sendable, Equatable {
+    let sent: Bool
+    let from: String
+    let to: String
+    let messageID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case sent
+        case from
+        case to
+        case messageID = "message_id"
+    }
+
+    init(sent: Bool, from: String = "", to: String = "", messageID: String? = nil) {
+        self.sent = sent
+        self.from = from
+        self.to = to
+        self.messageID = messageID
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.sent = try c.decodeIfPresent(Bool.self, forKey: .sent) ?? true
+        self.from = try c.decodeIfPresent(String.self, forKey: .from) ?? ""
+        self.to = try c.decodeIfPresent(String.self, forKey: .to) ?? ""
+        self.messageID = try c.decodeIfPresent(String.self, forKey: .messageID)
+    }
+}
+
+struct EmailDraft: Codable, Sendable, Identifiable, Equatable {
+    let id: UUID
+    let to: String
+    let subject: String
+    let body: String
+
+    init(id: UUID = UUID(), to: String, subject: String, body: String) {
+        self.id = id
+        self.to = to
+        self.subject = subject
+        self.body = body
+    }
+}
+
+// MARK: - Client Errors
 
 enum SpriteClientError: Error, LocalizedError, Sendable {
     case invalidURL(String)
     case privateNoteRejected
     case httpError(statusCode: Int, message: String)
+
+    var statusCode: Int? {
+        if case .httpError(let code, _) = self {
+            return code
+        }
+        return nil
+    }
 
     var errorDescription: String? {
         switch self {
@@ -125,18 +697,21 @@ enum SpriteClientError: Error, LocalizedError, Sendable {
         case .privateNoteRejected:
             return "Private memory notes must never be sent to the Sprite backend."
         case .httpError(let code, let message):
-            return "Sprite error (\(code)): \(message)"
+            return message.isEmpty ? "Sprite error (\(code))" : message
         }
     }
 }
 
-// MARK: - Wrapper responses
+// MARK: - Wrapper responses & request bodies
 
 private struct HealthResponse: Decodable { let status: String }
-private struct MemoryListResponse: Decodable { let notes: [SyncedMemoryNote] }
-private struct ReminderListResponse: Decodable { let reminders: [SpriteReminder] }
-private struct TimelineListResponse: Decodable { let events: [TimelineEvent] }
+private struct MemoryListResponse: Decodable { let notes: [SyncedMemoryNote]? }
+private struct ReminderListResponse: Decodable { let reminders: [SpriteReminder]? }
+private struct TimelineListResponse: Decodable { let events: [TimelineEvent]? }
+private struct SkillsListResponse: Decodable { let skills: [HearthSkill]? }
+private struct ArtifactsListResponse: Decodable { let artifacts: [HearthArtifact]? }
 private struct EmptyJSONResponse: Decodable {}
+private struct ErrorEnvelope: Decodable { let error: String? }
 
 private struct RegisterDeviceRequest: Encodable {
     let platform: String
@@ -168,42 +743,80 @@ private struct CreateReminderRequest: Encodable {
     let title: String
     let body: String
     let dueAt: String
+    let repeatRule: String
 
     enum CodingKeys: String, CodingKey {
         case title
         case body
         case dueAt = "due_at"
+        case repeatRule = "repeat"
     }
+}
+
+private struct CreateArtifactRequest: Encodable {
+    let title: String
+    let kind: String
+    let content: String
+}
+
+private struct WebSearchRequest: Encodable {
+    let query: String
+    let maxResults: Int
+
+    enum CodingKeys: String, CodingKey {
+        case query
+        case maxResults = "max_results"
+    }
+}
+
+private struct SendEmailRequest: Encodable {
+    let to: String
+    let subject: String
+    let text: String
+    let confirmed: Bool
 }
 
 // MARK: - Sprite HTTP Client
 
 /// URLSession client for the shared Hearth Sprite backend (`shared/api.openapi.yaml`).
-/// Base URL is read from Info.plist key `SPRITE_URL` (default `http://localhost:8080`).
+/// Base URL is read from Info.plist key `SPRITE_URL` (default `https://hearth-hybrid-b6wgc.sprites.app`).
+/// Device registration sends `X-Hearth-Key` from Info.plist key `HEARTH_KEY` when non-empty.
 actor SpriteClient {
+    static let defaultBaseURL = "https://hearth-hybrid-b6wgc.sprites.app"
     private static let credentialsDefaultsKey = "hearth_hybrid_sprite_device_v1"
 
     let baseURLString: String
+    private let hearthKey: String
     private let session: URLSession
     private let appCheckTokenProvider: @Sendable () async -> String?
     private var credentials: DeviceCredentials?
+    private var lastToolsStatus: ToolsStatus?
 
     init(
         baseURL: String? = nil,
+        hearthKey: String? = nil,
         session: URLSession = .shared,
         appCheckTokenProvider: @escaping @Sendable () async -> String? = { nil }
     ) {
-        let configured = baseURL
+        let configuredURL = baseURL
             ?? (Bundle.main.object(forInfoDictionaryKey: "SPRITE_URL") as? String)
-            ?? "http://localhost:8080"
-        let trimmed = configured.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.baseURLString = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
+            ?? Self.defaultBaseURL
+        let trimmedURL = configuredURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedURL = trimmedURL.isEmpty ? Self.defaultBaseURL : trimmedURL
+        self.baseURLString = resolvedURL.hasSuffix("/") ? String(resolvedURL.dropLast()) : resolvedURL
+
+        let rawKey = hearthKey
+            ?? (Bundle.main.object(forInfoDictionaryKey: "HEARTH_KEY") as? String)
+            ?? ""
+        let trimmedKey = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.hearthKey = (trimmedKey == "$(HEARTH_KEY)") ? "" : trimmedKey
+
         self.session = session
         self.appCheckTokenProvider = appCheckTokenProvider
         self.credentials = Self.loadStoredCredentials()
     }
 
-    // MARK: - Endpoints
+    // MARK: - Core Endpoints
 
     func healthz() async throws {
         let _: HealthResponse = try await request(
@@ -215,11 +828,13 @@ actor SpriteClient {
 
     @discardableResult
     func registerDevice(label: String = "iOS Hearth", pushToken: String? = nil) async throws -> DeviceCredentials {
+        let extraHeaders = hearthKey.isEmpty ? [:] : ["X-Hearth-Key": hearthKey]
         let creds: DeviceCredentials = try await request(
             path: "/v1/devices",
             method: "POST",
             body: RegisterDeviceRequest(platform: "ios", label: label, pushToken: pushToken),
-            authenticated: false
+            authenticated: false,
+            extraHeaders: extraHeaders
         )
         credentials = creds
         Self.saveStoredCredentials(creds)
@@ -228,7 +843,7 @@ actor SpriteClient {
 
     func listMemory() async throws -> [SyncedMemoryNote] {
         let res: MemoryListResponse = try await request(path: "/v1/memory", method: "GET")
-        return res.notes
+        return res.notes ?? []
     }
 
     func putMemory(key: String, value: String, tags: [String], isPrivate: Bool) async throws {
@@ -243,20 +858,38 @@ actor SpriteClient {
     }
 
     func listReminders(status: String? = nil) async throws -> [SpriteReminder] {
-        let path = status.map { "/v1/reminders?status=\($0)" } ?? "/v1/reminders"
+        let path: String
+        if let status, !status.isEmpty,
+           let encoded = status.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
+        {
+            path = "/v1/reminders?status=\(encoded)"
+        } else {
+            path = "/v1/reminders"
+        }
         let res: ReminderListResponse = try await request(path: path, method: "GET")
-        return res.reminders
+        return res.reminders ?? []
     }
 
-    func createReminder(title: String, body: String, dueAt: Date) async throws {
+    func createReminder(
+        title: String,
+        body: String,
+        dueAt: Date,
+        repeatRule: String = "none"
+    ) async throws {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         let dueISO = formatter.string(from: dueAt)
+        let normalizedRepeat = repeatRule.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         let _: EmptyJSONResponse = try await request(
             path: "/v1/reminders",
             method: "POST",
-            body: CreateReminderRequest(title: title, body: body, dueAt: dueISO)
+            body: CreateReminderRequest(
+                title: title,
+                body: body,
+                dueAt: dueISO,
+                repeatRule: normalizedRepeat.isEmpty ? "none" : normalizedRepeat
+            )
         )
     }
 
@@ -265,15 +898,19 @@ actor SpriteClient {
             path: "/v1/timeline?limit=\(limit)",
             method: "GET"
         )
-        return res.events
+        return res.events ?? []
     }
 
     func undoCheckpoint(id: String) async throws {
-        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let encoded = Self.encodePathSegment(id)
         let _: EmptyJSONResponse = try await request(
             path: "/v1/timeline/\(encoded)/undo",
             method: "POST"
         )
+    }
+
+    func undo(checkpoint: String) async throws {
+        try await undoCheckpoint(id: checkpoint)
     }
 
     func postRouteLog(_ payload: RouteLogPayload) async throws {
@@ -288,24 +925,138 @@ actor SpriteClient {
         try await request(path: "/v1/route-log", method: "GET")
     }
 
+    // MARK: - Hearth-Parity Endpoints
+
+    func weather(lat: Double, lon: Double) async throws -> WeatherResponse {
+        let latStr = String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), lat)
+        let lonStr = String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), lon)
+        return try await request(
+            path: "/v1/weather?lat=\(latStr)&lon=\(lonStr)",
+            method: "GET"
+        )
+    }
+
+    func inbox() async throws -> InboxResponse {
+        try await request(path: "/v1/inbox", method: "GET")
+    }
+
+    func inboxMessage(id: String) async throws -> InboxMessageDetail {
+        let encoded = Self.encodePathSegment(id)
+        let detail: InboxMessageDetail = try await request(
+            path: "/v1/inbox/\(encoded)",
+            method: "GET"
+        )
+        if detail.id.isEmpty {
+            return InboxMessageDetail(
+                id: id,
+                from: detail.from,
+                subject: detail.subject,
+                text: detail.text,
+                timestamp: detail.timestamp
+            )
+        }
+        return detail
+    }
+
+    func skills() async throws -> [HearthSkill] {
+        let res: SkillsListResponse = try await request(path: "/v1/skills", method: "GET")
+        return res.skills ?? []
+    }
+
+    func artifacts() async throws -> [HearthArtifact] {
+        let res: ArtifactsListResponse = try await request(path: "/v1/artifacts", method: "GET")
+        return res.artifacts ?? []
+    }
+
+    func createArtifact(
+        title: String,
+        kind: String = "note",
+        content: String
+    ) async throws -> CreatedArtifactResponse {
+        let cleanTitle = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+        let cleanKind = kind.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await request(
+            path: "/v1/artifacts",
+            method: "POST",
+            body: CreateArtifactRequest(
+                title: cleanTitle.isEmpty ? "Saved note" : cleanTitle,
+                kind: cleanKind.isEmpty ? "note" : cleanKind,
+                content: content
+            )
+        )
+    }
+
+    func cachedToolsStatus() -> ToolsStatus? {
+        lastToolsStatus
+    }
+
+    func toolsStatus(refresh: Bool = false) async throws -> ToolsStatus {
+        if !refresh, let cached = lastToolsStatus {
+            return cached
+        }
+        let status: ToolsStatus = try await request(path: "/v1/tools", method: "GET")
+        lastToolsStatus = status
+        return status
+    }
+
+    func webSearch(query: String, maxResults: Int = 5) async throws -> WebSearchResponse {
+        let clamped = min(max(maxResults, 1), 8)
+        let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await request(
+            path: "/v1/tools/web_search",
+            method: "POST",
+            body: WebSearchRequest(query: cleanQuery, maxResults: clamped)
+        )
+    }
+
+    /// Sends an email via `POST /v1/tools/send_email` with `confirmed = true`.
+    /// Must ONLY be called when the user explicitly taps Send on an `EmailDraftCard`.
+    func sendEmail(to: String, subject: String, text: String) async throws -> SendEmailResponse {
+        try await request(
+            path: "/v1/tools/send_email",
+            method: "POST",
+            body: SendEmailRequest(
+                to: to.trimmingCharacters(in: .whitespacesAndNewlines),
+                subject: subject.trimmingCharacters(in: .whitespacesAndNewlines),
+                text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                confirmed: true
+            )
+        )
+    }
+
     // MARK: - HTTP Plumbing
 
     private func request<Response: Decodable>(
         path: String,
         method: String,
-        authenticated: Bool = true
+        authenticated: Bool = true,
+        extraHeaders: [String: String] = [:]
     ) async throws -> Response {
-        try await performRequest(path: path, method: method, bodyData: nil, authenticated: authenticated)
+        let fallbackBody: Data? = (method == "POST" || method == "PUT") ? Data("{}".utf8) : nil
+        return try await performRequest(
+            path: path,
+            method: method,
+            bodyData: fallbackBody,
+            authenticated: authenticated,
+            extraHeaders: extraHeaders
+        )
     }
 
     private func request<Body: Encodable, Response: Decodable>(
         path: String,
         method: String,
         body: Body,
-        authenticated: Bool = true
+        authenticated: Bool = true,
+        extraHeaders: [String: String] = [:]
     ) async throws -> Response {
         let bodyData = try JSONEncoder().encode(body)
-        return try await performRequest(path: path, method: method, bodyData: bodyData, authenticated: authenticated)
+        return try await performRequest(
+            path: path,
+            method: method,
+            bodyData: bodyData,
+            authenticated: authenticated,
+            extraHeaders: extraHeaders
+        )
     }
 
     private func performRequest<Response: Decodable>(
@@ -313,6 +1064,7 @@ actor SpriteClient {
         method: String,
         bodyData: Data?,
         authenticated: Bool,
+        extraHeaders: [String: String],
         isRetry: Bool = false
     ) async throws -> Response {
         if authenticated && credentials == nil {
@@ -326,12 +1078,16 @@ actor SpriteClient {
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = method
         urlRequest.timeoutInterval = 15
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if authenticated, let token = credentials?.token {
             urlRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
-        if let appCheckToken = await appCheckTokenProvider() {
+        if let appCheckToken = await appCheckTokenProvider(), !appCheckToken.isEmpty {
             urlRequest.setValue(appCheckToken, forHTTPHeaderField: "X-Firebase-AppCheck")
+        }
+        for (header, value) in extraHeaders where !value.isEmpty {
+            urlRequest.setValue(value, forHTTPHeaderField: header)
         }
         urlRequest.httpBody = bodyData
 
@@ -341,24 +1097,48 @@ actor SpriteClient {
         }
 
         if http.statusCode == 401 && authenticated && !isRetry {
-            // Re-register once if the Sprite server was restarted/reset.
+            // Clear revoked/expired token, re-register once, and retry.
             credentials = nil
+            Self.clearStoredCredentials()
             try await registerDevice()
             return try await performRequest(
                 path: path,
                 method: method,
                 bodyData: bodyData,
                 authenticated: authenticated,
+                extraHeaders: extraHeaders,
                 isRetry: true
             )
         }
 
         guard (200..<300).contains(http.statusCode) else {
-            let message = String(data: data, encoding: .utf8) ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
-            throw SpriteClientError.httpError(statusCode: http.statusCode, message: message)
+            let detail = Self.extractErrorMessage(from: data, statusCode: http.statusCode)
+            throw SpriteClientError.httpError(statusCode: http.statusCode, message: detail)
         }
 
-        return try JSONDecoder().decode(Response.self, from: data)
+        let payloadData = data.isEmpty ? Data("{}".utf8) : data
+        return try JSONDecoder().decode(Response.self, from: payloadData)
+    }
+
+    private static func encodePathSegment(_ raw: String) -> String {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/")
+        return raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? raw
+    }
+
+    private static func extractErrorMessage(from data: Data, statusCode: Int) -> String {
+        if let envelope = try? JSONDecoder().decode(ErrorEnvelope.self, from: data),
+           let err = envelope.error?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !err.isEmpty
+        {
+            return err
+        }
+        if let raw = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty
+        {
+            return raw
+        }
+        return HTTPURLResponse.localizedString(forStatusCode: statusCode)
     }
 
     private static func loadStoredCredentials() -> DeviceCredentials? {
@@ -372,5 +1152,9 @@ actor SpriteClient {
         if let data = try? JSONEncoder().encode(creds) {
             UserDefaults.standard.set(data, forKey: credentialsDefaultsKey)
         }
+    }
+
+    private static func clearStoredCredentials() {
+        UserDefaults.standard.removeObject(forKey: credentialsDefaultsKey)
     }
 }

@@ -18,6 +18,10 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: HearthHybrid
+    # Base.xcconfig sets empty HEARTH_KEY default and optionally includes Secrets.xcconfig (#include?) if present.
+    configFiles:
+      Debug: Base.xcconfig
+      Release: Base.xcconfig
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.frankzhu.hearthhybrid

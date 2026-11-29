@@ -6,6 +6,7 @@ import UIKit
 struct HearthTopBar: View {
     let title: String
     @Bindable var viewModel: HearthViewModel
+    var onBack: (() -> Void)? = nil
     @Environment(\.openURL) private var openURL
     @State private var showAvailabilityPopover: Bool = false
 
@@ -38,11 +39,28 @@ struct HearthTopBar: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Text(title)
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(EmberTheme.text)
-                    .lineLimit(1)
+                if let onBack {
+                    Button(action: onBack) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 15, weight: .semibold))
+                            Text(title)
+                                .font(.system(size: 17, weight: .bold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(EmberTheme.accent)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                     .layoutPriority(1)
+                    .accessibilityLabel("Back from \(title)")
+                } else {
+                    Text(title)
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(EmberTheme.text)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                }
 
                 Spacer(minLength: 6)
 

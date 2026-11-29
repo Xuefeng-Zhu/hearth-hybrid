@@ -4,6 +4,7 @@ import SwiftUI
 /// matching Hearth's `web/src/style.css` and Android's `ActivityScreen.kt`.
 struct ActivityView: View {
     @Bindable var viewModel: HearthViewModel
+    var onBack: (() -> Void)? = nil
 
     private let columns = [
         GridItem(.flexible(), spacing: 10),
@@ -11,26 +12,23 @@ struct ActivityView: View {
     ]
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                HearthTopBar(title: "Timeline", viewModel: viewModel)
+        VStack(spacing: 0) {
+            HearthTopBar(title: "Activity", viewModel: viewModel, onBack: onBack)
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        sectionIntro
-                        routingLogSection
-                        timelineSection
-                    }
-                    .padding(16)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    sectionIntro
+                    routingLogSection
+                    timelineSection
                 }
-                .refreshable {
-                    await viewModel.refreshSprite()
-                }
+                .padding(16)
             }
-            .background(EmberTheme.canvas)
-            .navigationTitle("Timeline")
-            .toolbar(.hidden, for: .navigationBar)
+            .refreshable {
+                await viewModel.refreshSprite()
+            }
         }
+        .background(EmberTheme.canvas)
+        .toolbar(.hidden, for: .navigationBar)
     }
 
     // MARK: - Header & Section Intro
@@ -38,7 +36,7 @@ struct ActivityView: View {
     private var sectionIntro: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Timeline")
+                Text("Activity")
                     .font(.system(size: 28, weight: .medium, design: .serif))
                     .tracking(-0.6)
                     .foregroundStyle(EmberTheme.text)

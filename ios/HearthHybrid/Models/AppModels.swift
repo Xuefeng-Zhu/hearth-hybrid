@@ -7,6 +7,39 @@ enum ChatSender: Sendable, Equatable {
     case error
 }
 
+enum EmailDraftStage: String, Sendable, Equatable {
+    case pending
+    case sending
+    case sent
+    case failed
+    case cancelled
+}
+
+struct EmailDraftUIState: Sendable, Equatable {
+    var stage: EmailDraftStage = .pending
+    var statusMessage: String? = nil
+    var isError: Bool = false
+}
+
+struct UndoToastBanner: Identifiable, Sendable, Equatable {
+    let id: UUID
+    let message: String
+    let undoCheckpointID: String?
+    let relatedMessageID: UUID?
+
+    init(
+        id: UUID = UUID(),
+        message: String,
+        undoCheckpointID: String? = nil,
+        relatedMessageID: UUID? = nil
+    ) {
+        self.id = id
+        self.message = message
+        self.undoCheckpointID = undoCheckpointID
+        self.relatedMessageID = relatedMessageID
+    }
+}
+
 /// Inspection payload shown in the "Why?" sheet for an Ember reply.
 struct WhyDetails: Identifiable, Sendable, Equatable {
     let id: UUID
@@ -49,6 +82,9 @@ struct ChatMessage: Identifiable, Sendable, Equatable {
     let badge: String?
     let actualSide: ActualSide?
     let whyDetails: WhyDetails?
+    let webSearches: [WebSearchResponse]
+    let emailDrafts: [EmailDraft]
+    let canSaveAsArtifact: Bool
 
     init(
         id: UUID = UUID(),
@@ -56,7 +92,10 @@ struct ChatMessage: Identifiable, Sendable, Equatable {
         text: String,
         badge: String? = nil,
         actualSide: ActualSide? = nil,
-        whyDetails: WhyDetails? = nil
+        whyDetails: WhyDetails? = nil,
+        webSearches: [WebSearchResponse] = [],
+        emailDrafts: [EmailDraft] = [],
+        canSaveAsArtifact: Bool = false
     ) {
         self.id = id
         self.sender = sender
@@ -64,6 +103,9 @@ struct ChatMessage: Identifiable, Sendable, Equatable {
         self.badge = badge
         self.actualSide = actualSide
         self.whyDetails = whyDetails
+        self.webSearches = webSearches
+        self.emailDrafts = emailDrafts
+        self.canSaveAsArtifact = canSaveAsArtifact
     }
 }
 

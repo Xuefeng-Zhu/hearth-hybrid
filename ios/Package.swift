@@ -11,7 +11,7 @@ let package = Package(
     products: [
         .library(
             name: "HearthCore",
-            targets: ["Router", "Redaction"]
+            targets: ["Router", "Redaction", "Helpers"]
         ),
         .library(
             name: "Router",
@@ -20,6 +20,10 @@ let package = Package(
         .library(
             name: "Redaction",
             targets: ["Redaction"]
+        ),
+        .library(
+            name: "Helpers",
+            targets: ["Helpers"]
         ),
     ],
     targets: [
@@ -31,9 +35,14 @@ let package = Package(
             name: "Redaction",
             path: "Sources/Redaction"
         ),
+        .target(
+            name: "Helpers",
+            dependencies: ["Router", "Redaction"],
+            path: "Sources/Helpers"
+        ),
         .testTarget(
             name: "HearthCoreTests",
-            dependencies: ["Router", "Redaction"],
+            dependencies: ["Router", "Redaction", "Helpers"],
             path: "Tests/HearthCoreTests",
             resources: [
                 .copy("Resources"),

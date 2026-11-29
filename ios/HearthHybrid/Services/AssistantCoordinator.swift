@@ -1,4 +1,5 @@
 import Foundation
+import Helpers
 import Redaction
 import Router
 
@@ -31,11 +32,25 @@ struct AssistantResponse: Sendable, Equatable {
     let redactionMapping: [String: String]?
     let tokensLocal: Int
     let tokensCloud: Int
+    let webSearches: [WebSearchResponse]
+    let emailDrafts: [EmailDraft]
+    let toolRounds: Int
+
+    var canBeSavedAsArtifact: Bool {
+        HearthHelpers.canSaveReply(
+            route: routeDecision.route,
+            actualSideWire: actualSide.rawValue,
+            sensitive: classifier.sensitive,
+            keepOnDevice: routeDecision.ruleID == "user_keep_on_device",
+            ruleID: routeDecision.ruleID,
+            text: text
+        )
+    }
 }
 
 /// Orchestrates classification, shared routing policy evaluation, local redaction/reinsertion,
-/// Firebase AI Logic execution, and anonymous Sprite route-log reporting.
-/// Mirrors `web/src/assistant.js`.
+/// Firebase AI Logic execution (with cloud-only connector tools), and anonymous Sprite route-log reporting.
+/// Mirrors `web/src/assistant.js` and Android's `AssistantOrchestrator.kt`.
 struct AssistantCoordinator: Sendable {
     let ai: any HybridAIProviding
     let spriteClient: SpriteClient
@@ -45,13 +60,26 @@ struct AssistantCoordinator: Sendable {
         keepOnDevice: Bool,
         online: Bool,
         spriteConnected: Bool,
-        contextNotes: [ContextNote]
+        contextNotes: [ContextNote],
+        initialRedactionMapping: [String: String] = [:],
+        forceSensitive: Bool = false
     ) async throws -> AssistantResponse {
         let clock = ContinuousClock()
         let startedAt = clock.now
 
         // 1. Classify strictly on-device, falling back to deterministic local regex (never cloud).
-        let (classifier, usedFallbackClassifier) = await classify(prompt: prompt)
+        let (rawClassifier, usedFallbackClassifier) = await classify(prompt: prompt)
+        let hasPreRedacted = HearthHelpers.containsPreRedactedPlaceholder(prompt)
+        let classifier: ClassifierResult
+        if forceSensitive || hasPreRedacted || !initialRedactionMapping.isEmpty {
+            classifier = ClassifierResult(
+                sensitive: true,
+                complexity: rawClassifier.complexity,
+                needsWorldKnowledge: rawClassifier.needsWorldKnowledge
+            )
+        } else {
+            classifier = rawClassifier
+        }
 
         // 2. Evaluate shared routing policy (`shared/routing-policy.json`).
         let routeDecision = try SmartRouter.route(
@@ -68,13 +96,23 @@ struct AssistantCoordinator: Sendable {
         var redactionMapping: [String: String]?
         var tokensLocal = 0
         var tokensCloud = 0
+        var webSearches: [WebSearchResponse] = []
+        var emailDrafts: [EmailDraft] = []
+        var toolRounds = 0
 
         // 3. Execute on the chosen model role.
+        // Connector tools (`web_search`, `draft_email`) run ONLY on the cloud (`PREFER_IN_CLOUD`) path
+        // when online and not keepOnDevice — never on `.local`, `.hybrid`, `keepOnDevice`, or `offline`.
         switch routeDecision.route {
         case .local:
-            let fullPrompt = buildContextPrefix(contextNotes, includePrivate: true) + prompt
+            let effectivePrompt = initialRedactionMapping.isEmpty
+                ? prompt
+                : Redactor.reinsert(prompt, mapping: initialRedactionMapping)
+            let fullPrompt = buildContextPrefix(contextNotes, includePrivate: true) + effectivePrompt
             let output = try await ai.generate(role: .local, prompt: fullPrompt)
-            replyText = output.text
+            replyText = initialRedactionMapping.isEmpty
+                ? output.text
+                : Redactor.reinsert(output.text, mapping: initialRedactionMapping)
             ranOn = output.ranOn
             tokensLocal = estimateTokens(fullPrompt) + estimateTokens(replyText)
 
@@ -93,21 +131,38 @@ struct AssistantCoordinator: Sendable {
         case .redactThenCloud:
             // Redact strictly on device before any cloud call.
             let redaction = Redactor.redact(prompt)
+            let mergedMapping = initialRedactionMapping.merging(redaction.mapping) { _, new in new }
             redactedPrompt = redaction.redacted
-            redactionMapping = redaction.mapping
+            redactionMapping = mergedMapping
             tokensLocal += estimateTokens(prompt)
 
             let cloudInput = buildContextPrefix(contextNotes, includePrivate: false)
                 + redaction.redacted
                 + "\n\n(Important: keep any [CATEGORY_N] placeholders unchanged in your reply.)"
 
-            let output = try await ai.generate(role: .cloud, prompt: cloudInput)
-            ranOn = output.ranOn
+            let cloudResult = try await executeCloudTurn(
+                prompt: cloudInput,
+                online: online,
+                keepOnDevice: keepOnDevice,
+                spriteConnected: spriteConnected
+            )
+            ranOn = cloudResult.ranOn
+            webSearches = cloudResult.webSearches
+            emailDrafts = cloudResult.emailDrafts.map { draft in
+                EmailDraft(
+                    id: draft.id,
+                    to: Redactor.reinsert(draft.to, mapping: mergedMapping),
+                    subject: Redactor.reinsert(draft.subject, mapping: mergedMapping),
+                    body: Redactor.reinsert(draft.body, mapping: mergedMapping)
+                )
+            }
+            toolRounds = cloudResult.toolRounds
 
             // Restore placeholders locally on device.
-            replyText = Redactor.reinsert(output.text, mapping: redaction.mapping)
+            replyText = Redactor.reinsert(cloudResult.text, mapping: mergedMapping)
 
-            let callTokens = estimateTokens(cloudInput) + estimateTokens(output.text)
+            let extraTokens = (cloudResult.extraTextChars + 3) / 4
+            let callTokens = estimateTokens(cloudInput) + estimateTokens(cloudResult.text) + extraTokens
             if ranOn == .cloud {
                 tokensCloud = callTokens
             } else {
@@ -116,10 +171,20 @@ struct AssistantCoordinator: Sendable {
 
         case .cloud:
             let fullPrompt = buildContextPrefix(contextNotes, includePrivate: false) + prompt
-            let output = try await ai.generate(role: .cloud, prompt: fullPrompt)
-            replyText = output.text
-            ranOn = output.ranOn
-            let totalTokens = estimateTokens(fullPrompt) + estimateTokens(replyText)
+            let cloudResult = try await executeCloudTurn(
+                prompt: fullPrompt,
+                online: online,
+                keepOnDevice: keepOnDevice,
+                spriteConnected: spriteConnected
+            )
+            replyText = cloudResult.text
+            ranOn = cloudResult.ranOn
+            webSearches = cloudResult.webSearches
+            emailDrafts = cloudResult.emailDrafts
+            toolRounds = cloudResult.toolRounds
+
+            let extraTokens = (cloudResult.extraTextChars + 3) / 4
+            let totalTokens = estimateTokens(fullPrompt) + estimateTokens(replyText) + extraTokens
             if ranOn == .cloud {
                 tokensCloud = totalTokens
             } else {
@@ -183,8 +248,37 @@ struct AssistantCoordinator: Sendable {
             redactedPrompt: redactedPrompt,
             redactionMapping: redactionMapping,
             tokensLocal: tokensLocal,
-            tokensCloud: tokensCloud
+            tokensCloud: tokensCloud,
+            webSearches: webSearches,
+            emailDrafts: emailDrafts,
+            toolRounds: toolRounds
         )
+    }
+
+    private func executeCloudTurn(
+        prompt: String,
+        online: Bool,
+        keepOnDevice: Bool,
+        spriteConnected: Bool
+    ) async throws -> CloudToolTurnResult {
+        guard online, !keepOnDevice, spriteConnected, let toolAI = ai as? any CloudToolCapableAI else {
+            let output = try await ai.generate(role: .cloud, prompt: prompt)
+            return CloudToolTurnResult(text: output.text, ranOn: output.ranOn)
+        }
+
+        let status = await resolveToolsStatus()
+        return try await toolAI.generateCloudWithTools(
+            prompt: prompt,
+            spriteClient: spriteClient,
+            toolsStatus: status
+        )
+    }
+
+    private func resolveToolsStatus() async -> ToolsStatus? {
+        if let cached = await spriteClient.cachedToolsStatus() {
+            return cached
+        }
+        return try? await spriteClient.toolsStatus(refresh: false)
     }
 
     private func classify(prompt: String) async -> (ClassifierResult, Bool) {
