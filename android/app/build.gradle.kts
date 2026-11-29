@@ -24,6 +24,7 @@ fun resolveConfig(name: String, defaultValue: String): String {
 
 val spriteUrl = resolveConfig("SPRITE_URL", "http://10.0.2.2:8080")
 val cloudModelName = resolveConfig("CLOUD_MODEL_NAME", "gemini-3.8-flash")
+val hearthKey = resolveConfig("HEARTH_KEY", "")
 
 android {
     namespace = "com.frankzhu.hearthhybrid"
@@ -40,6 +41,7 @@ android {
 
         buildConfigField("String", "SPRITE_URL", "\"$spriteUrl\"")
         buildConfigField("String", "CLOUD_MODEL_NAME", "\"$cloudModelName\"")
+        buildConfigField("String", "HEARTH_KEY", "\"$hearthKey\"")
     }
 
     buildTypes {
@@ -86,6 +88,7 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.play.services)
+    implementation(libs.kotlinx.serialization.json)
 
     // Firebase AI Logic (hybrid cloud + Gemini Nano on-device)
     implementation(libs.firebase.ai)

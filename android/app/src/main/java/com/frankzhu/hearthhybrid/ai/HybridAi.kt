@@ -1,16 +1,18 @@
 package com.frankzhu.hearthhybrid.ai
 
 import com.frankzhu.hearthhybrid.core.RanOn
+import com.frankzhu.hearthhybrid.data.SpriteClient
+import com.frankzhu.hearthhybrid.data.ToolsStatus
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
+import com.google.firebase.ai.InferenceMode
+import com.google.firebase.ai.OnDeviceConfig
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.ondevice.DownloadStatus // VERIFY: package in firebase-ai-ondevice:16.0.0-beta08
 import com.google.firebase.ai.ondevice.FirebaseAIOnDevice // VERIFY: package in firebase-ai-ondevice:16.0.0-beta08
 import com.google.firebase.ai.ondevice.OnDeviceModelStatus // VERIFY: package in firebase-ai-ondevice:16.0.0-beta08
 import com.google.firebase.ai.type.GenerateContentResponse
 import com.google.firebase.ai.type.GenerativeBackend
-import com.google.firebase.ai.InferenceMode
-import com.google.firebase.ai.OnDeviceConfig
 import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.content
 import kotlinx.coroutines.flow.Flow
@@ -53,20 +55,26 @@ data class AiGenerationResult(
 
 /**
  * Abstraction over Firebase AI Logic so all Firebase AI SDK calls stay isolated
- * in this single file and can be mocked cleanly in tests.
+ * and can be mocked cleanly in tests.
  */
 interface HybridAiClient {
     val cloudModelName: String
     suspend fun checkOnDeviceStatus(): OnDeviceStatus
     fun downloadOnDeviceModel(): Flow<OnDeviceDownloadEvent>
     suspend fun generate(role: AiRole, prompt: String): AiGenerationResult
+
+    suspend fun generateCloudWithTools(
+        prompt: String,
+        spriteClient: SpriteClient?,
+        toolsStatus: ToolsStatus?,
+    ): CloudToolTurnResult {
+        val fallback = generate(AiRole.CLOUD, prompt)
+        return CloudToolTurnResult(text = fallback.text, ranOn = fallback.ranOn)
+    }
 }
 
 /**
  * Firebase AI Logic implementation using `firebase-ai:18.2.0` + `firebase-ai-ondevice:16.0.0-beta08`.
- *
- * Every Firebase AI SDK call in the Android app lives in this file.
- * Search for `// VERIFY` if a preview SDK symbol needs adjustment in Android Studio.
  */
 class FirebaseHybridAiClient(
     override val cloudModelName: String = DEFAULT_CLOUD_MODEL,
@@ -105,6 +113,8 @@ class FirebaseHybridAiClient(
             systemInstruction = content { text(EMBER_SYSTEM_PROMPT) },
         )
     }
+
+    private val cloudToolModelCache = mutableMapOf<Pair<Boolean, Boolean>, GenerativeModel>()
 
     @OptIn(PublicPreviewAPI::class)
     override suspend fun checkOnDeviceStatus(): OnDeviceStatus {
@@ -147,8 +157,6 @@ class FirebaseHybridAiClient(
 
     override suspend fun generate(role: AiRole, prompt: String): AiGenerationResult {
         val (model, effectivePrompt, defaultSide) = when (role) {
-            // Prepend concise instruction for ONLY_ON_DEVICE roles so Gemini Nano does not
-            // require server-side systemInstruction support.
             AiRole.CLASSIFIER -> Triple(
                 classifierModel,
                 "$CLASSIFIER_SYSTEM_PROMPT\n\nUser message:\n$prompt",
@@ -170,12 +178,39 @@ class FirebaseHybridAiClient(
     }
 
     /**
-     * Best-effort detection of the actual inference source returned by Firebase AI Logic.
-     *
-     * VERIFY: Replace this reflection lookup with the direct SDK property (e.g.
-     * `response.inferenceSource`) once confirmed against `firebase-ai:18.2.0` in Android Studio.
-     * Degrades gracefully to [defaultSide] if the property is absent in this preview SDK build.
+     * Execute a `PREFER_IN_CLOUD` turn with Sprite connector tools (`web_search`, `draft_email`).
+     * Never used for `CLASSIFIER`, `LOCAL`, `HYBRID`, `keepOnDevice`, or `offline` turns.
      */
+    override suspend fun generateCloudWithTools(
+        prompt: String,
+        spriteClient: SpriteClient?,
+        toolsStatus: ToolsStatus?,
+    ): CloudToolTurnResult {
+        val tools = CloudFunctionCalling.buildToolsForStatus(toolsStatus)
+        if (tools.isEmpty() || spriteClient == null) {
+            val plain = generate(AiRole.CLOUD, prompt)
+            return CloudToolTurnResult(text = plain.text, ranOn = plain.ranOn)
+        }
+
+        val cacheKey = (toolsStatus?.webSearchAvailable == true) to (toolsStatus?.sendEmailAvailable == true)
+        val toolModel = synchronized(cloudToolModelCache) {
+            cloudToolModelCache.getOrPut(cacheKey) {
+                CloudFunctionCalling.createCloudModelWithTools(
+                    cloudModelName = cloudModelName,
+                    systemPrompt = CLOUD_SYSTEM_PROMPT,
+                    tools = tools,
+                )
+            }
+        }
+
+        return CloudFunctionCalling.runCloudChatWithTools(
+            model = toolModel,
+            prompt = prompt,
+            spriteClient = spriteClient,
+            detectRanOn = ::detectRanOn,
+        )
+    }
+
     private fun detectRanOn(
         response: GenerateContentResponse,
         defaultSide: RanOn,
@@ -196,7 +231,6 @@ class FirebaseHybridAiClient(
         }
     }
 
-    // VERIFY: Replace with direct `status.totalBytesDownloaded` if exposed by DownloadInProgress.
     private fun extractBytesDownloaded(status: Any): Long? {
         return try {
             val method = status.javaClass.methods.firstOrNull { m ->
@@ -213,7 +247,6 @@ class FirebaseHybridAiClient(
         }
     }
 
-    // VERIFY: Replace with direct `status.e.message` if exposed by DownloadFailed.
     private fun extractFailureMessage(status: Any): String {
         return try {
             val method = status.javaClass.methods.firstOrNull { m ->
@@ -243,12 +276,17 @@ class FirebaseHybridAiClient(
                 "{\"sensitive\": boolean, \"complexity\": \"low\"|\"high\", \"needs_world_knowledge\": boolean} " +
                 "Mark sensitive=true for personal names, health/medical info, money/bills, addresses, phones, emails, or codes. " +
                 "Mark complexity=\"high\" for multi-day planning, budgets, comparisons, or detailed itineraries. " +
-                "Mark needs_world_knowledge=true for current facts, weather, hours, news, or external lookup."
+                "Mark needs_world_knowledge=true for current facts, weather, hours, news, web search, drafting/sending email, or external lookup."
 
         const val EMBER_SYSTEM_PROMPT =
             "You are Ember, a warm, concise, practical household helper for a busy parent. " +
                 "Give clear, actionable answers for notes, reminders, family schedules, and household planning. " +
                 "If the prompt contains privacy placeholders like [PERSON_1], [HEALTH_1], [MONEY_1], [ADDRESS_1], [PHONE_1], or [EMAIL_1], " +
                 "keep those exact placeholder tokens intact in your response so the device can restore them locally."
+
+        const val CLOUD_SYSTEM_PROMPT =
+            "$EMBER_SYSTEM_PROMPT " +
+                "When web_search is available, use it for live facts, local places, hours, weather, news, or links. " +
+                "When draft_email is available and the user asks to write or send an email to a recipient, call draft_email so the user can review and confirm sending in the app."
     }
 }

@@ -1,7 +1,9 @@
 package com.frankzhu.hearthhybrid.data
 
+import java.util.UUID
+
 /**
- * Client-side DTOs mirroring `shared/api.openapi.yaml`.
+ * Client-side DTOs mirroring `shared/api.openapi.yaml` and Sprite Hearth-parity endpoints.
  */
 data class DeviceCredentials(
     val deviceId: String,
@@ -26,6 +28,7 @@ data class Reminder(
     val status: String,
     val createdAt: String,
     val sentAt: String? = null,
+    val repeat: String = "none",
 )
 
 data class TimelineEvent(
@@ -56,4 +59,107 @@ data class RouteLogStats(
     val tokensKeptLocal: Int = 0,
     val tokensSentCloud: Int = 0,
     val avgLatencyMs: Double = 0.0,
+)
+
+data class WeatherCurrent(
+    val temperature: Double?,
+    val weatherCode: Int?,
+    val windSpeed: Double?,
+)
+
+data class WeatherForecastDay(
+    val date: String,
+    val tempMax: Double?,
+    val tempMin: Double?,
+    val weatherCode: Int?,
+    val precipProbMax: Int? = null,
+)
+
+data class WeatherResponse(
+    val current: WeatherCurrent?,
+    val daily: List<WeatherForecastDay> = emptyList(),
+    val tempUnit: String = "°F",
+    val windUnit: String = "mph",
+    val timezone: String = "",
+    val source: String = "open-meteo.com",
+)
+
+data class InboxMessageSummary(
+    val id: String,
+    val threadId: String = "",
+    val from: String = "",
+    val subject: String = "",
+    val preview: String = "",
+    val timestamp: String = "",
+)
+
+data class InboxResponse(
+    val address: String? = null,
+    val messages: List<InboxMessageSummary> = emptyList(),
+)
+
+data class InboxMessageDetail(
+    val id: String,
+    val from: String = "",
+    val subject: String = "",
+    val text: String = "",
+    val timestamp: String = "",
+)
+
+data class Skill(
+    val id: String,
+    val title: String,
+    val icon: String = "skill",
+    val description: String = "",
+    val sensitivity: String = "low",
+    val tools: List<String> = emptyList(),
+    val prompt: String = "",
+)
+
+data class Artifact(
+    val id: String,
+    val deviceId: String = "",
+    val title: String,
+    val kind: String = "note",
+    val content: String,
+    val createdAt: String = "",
+)
+
+data class CreatedArtifact(
+    val artifact: Artifact,
+    val checkpointId: String? = null,
+)
+
+data class ToolsStatus(
+    val webSearchAvailable: Boolean = false,
+    val webSearchProvider: String? = null,
+    val sendEmailAvailable: Boolean = false,
+    val sendEmailRequiresConfirmation: Boolean = true,
+)
+
+data class WebSearchItem(
+    val title: String,
+    val url: String,
+    val snippet: String = "",
+    val published: String? = null,
+)
+
+data class WebSearchResponse(
+    val provider: String? = null,
+    val query: String,
+    val results: List<WebSearchItem> = emptyList(),
+)
+
+data class SendEmailResponse(
+    val sent: Boolean,
+    val from: String = "",
+    val to: String = "",
+    val messageId: String? = null,
+)
+
+data class EmailDraft(
+    val id: String = UUID.randomUUID().toString(),
+    val to: String,
+    val subject: String,
+    val body: String,
 )

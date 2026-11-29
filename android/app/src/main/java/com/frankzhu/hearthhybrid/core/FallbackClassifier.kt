@@ -22,11 +22,13 @@ object FallbackClassifier {
         ),
         // Health, financial, credential, or private household keywords
         Regex(
-            """\b(?:asthma|diabetes|adhd|eczema|migraine|anxiety|depression|peanut allergy|shellfish allergy|gluten intolerance|lactose intolerance|high blood pressure|hypertension|albuterol|insulin|amoxicillin|ibuprofen|epipen|inhaler|zoloft|adderall|ritalin|metformin|lisinopril|prescription|biopsy|mri|therapy|doctor|pediatrician|medication|diagnosis|symptoms|ssn|social security|bank account|routing number|password|pin code|door code|alarm code|salary|mortgage|tuition|daycare bill|medical bill|private)\b""",
+            """\b(?:asthma|diabetes|adhd|eczema|migraine|anxiety|depression|peanut allergy|shellfish allergy|gluten intolerance|lactose intolerance|high blood pressure|hypertension|albuterol|insulin|amoxicillin|ibuprofen|epipen|inhaler|zoloft|adderall|ritalin|metformin|lisinopril|prescription|biopsy|mri|therapy|doctor|pediatrician|medication|diagnosis|symptoms|ssn|social security|bank account|routing number|password|pin code|door code|alarm code|salary|mortgage|tuition|daycare bill|medical bill|privat(?:e|ely))\b""",
             RegexOption.IGNORE_CASE,
         ),
         // Titled person name
         Regex("""\b(?:Dr|Mr|Mrs|Ms|Prof)\.?\s+[A-Z][a-z]+"""),
+        // Pre-redacted privacy placeholders
+        Regex("""\[(?:EMAIL|PHONE|ADDRESS|MONEY|HEALTH|PERSON)_\d+\]"""),
     )
 
     private val HIGH_COMPLEXITY_PATTERNS = listOf(
@@ -38,7 +40,7 @@ object FallbackClassifier {
 
     private val WORLD_KNOWLEDGE_PATTERNS = listOf(
         Regex(
-            """\b(?:weather|forecast|news|current|today's|latest|hours for|open now|directions to|flight|traffic|stock price|who won|what year|history of|capital of|best restaurants|near me|recipes? for|how far is)\b""",
+            """\b(?:weather|forecast|news|current|today's|latest|hours for|open now|directions to|flight|traffic|stock price|who won|what year|history of|capital of|best restaurants|near me|recipes? for|how far is|search the web|web search|look up online|(?:draft|send|write)\s+an?\s+(?:[\w,]+\s+){0,3}email)\b""",
             RegexOption.IGNORE_CASE,
         ),
     )

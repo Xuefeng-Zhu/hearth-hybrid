@@ -49,6 +49,7 @@ class HearthApp : Application() {
         spriteClient = SpriteClient(
             context = this,
             baseUrl = BuildConfig.SPRITE_URL,
+            hearthKey = BuildConfig.HEARTH_KEY,
             appCheckTokenProvider = { AppCheckInstaller.getTokenOrNull() },
         )
         privateMemoryStore = PrivateMemoryStore(this)

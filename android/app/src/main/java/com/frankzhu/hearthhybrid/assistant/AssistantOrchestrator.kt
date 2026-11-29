@@ -6,16 +6,20 @@ import com.frankzhu.hearthhybrid.ai.HybridAiClient
 import com.frankzhu.hearthhybrid.core.ActualSide
 import com.frankzhu.hearthhybrid.core.ClassifierResult
 import com.frankzhu.hearthhybrid.core.FallbackClassifier
+import com.frankzhu.hearthhybrid.core.HearthHelpers
 import com.frankzhu.hearthhybrid.core.RanOn
 import com.frankzhu.hearthhybrid.core.Redactor
 import com.frankzhu.hearthhybrid.core.RouteDecision
 import com.frankzhu.hearthhybrid.core.RouteKind
 import com.frankzhu.hearthhybrid.core.RouteRequest
 import com.frankzhu.hearthhybrid.core.Router
+import com.frankzhu.hearthhybrid.data.EmailDraft
 import com.frankzhu.hearthhybrid.data.MemoryNote
 import com.frankzhu.hearthhybrid.data.Reminder
 import com.frankzhu.hearthhybrid.data.RouteLogPayload
 import com.frankzhu.hearthhybrid.data.SpriteClient
+import com.frankzhu.hearthhybrid.data.ToolsStatus
+import com.frankzhu.hearthhybrid.data.WebSearchResponse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,13 +40,26 @@ data class AssistantResult(
     val redactionMapping: Map<String, String> = emptyMap(),
     val tokensLocal: Int = 0,
     val tokensCloud: Int = 0,
-)
+    val webSearches: List<WebSearchResponse> = emptyList(),
+    val emailDrafts: List<EmailDraft> = emptyList(),
+    val toolRounds: Int = 0,
+) {
+    fun canBeSavedAsArtifact(): Boolean = HearthHelpers.canSaveReply(
+        route = routeDecision.route,
+        actualSide = actualSide,
+        sensitive = classifier.sensitive,
+        keepOnDevice = routeDecision.ruleId == "user_keep_on_device",
+        ruleId = routeDecision.ruleId,
+        text = text,
+    )
+}
 
 /**
  * Ember assistant orchestration mirroring `web/src/assistant.js`:
  * 1. Classify strictly on-device (`ONLY_ON_DEVICE`), falling back to [FallbackClassifier] (never cloud).
  * 2. Route via [Router.route] using the shared routing policy.
  * 3. Execute on the chosen Firebase AI Logic role (`local`, `hybrid`, `redact_then_cloud`, `cloud`).
+ *    Tools (`web_search`, `draft_email`) are ONLY exposed on the cloud path when online and not keep-on-device.
  * 4. Report real execution side (`RanOn`) and post anonymous telemetry to Sprite when online.
  */
 class AssistantOrchestrator(
@@ -56,11 +73,19 @@ class AssistantOrchestrator(
         keepOnDevice: Boolean,
         online: Boolean,
         contextNotes: List<MemoryNote> = emptyList(),
+        initialRedactionMapping: Map<String, String> = emptyMap(),
+        forceSensitive: Boolean = false,
     ): AssistantResult {
         val startedAt = SystemClock.elapsedRealtime()
 
         // 1. Classify strictly on-device (or local regex fallback; never cloud)
-        val (classifier, usedFallbackClassifier) = classifyPrompt(prompt)
+        val (rawClassifier, usedFallbackClassifier) = classifyPrompt(prompt)
+        val hasPreRedactedTokens = PRE_REDACTED_REGEX.containsMatchIn(prompt)
+        val classifier = if (forceSensitive || hasPreRedactedTokens || initialRedactionMapping.isNotEmpty()) {
+            rawClassifier.copy(sensitive = true)
+        } else {
+            rawClassifier
+        }
 
         // 2. Evaluate shared routing policy
         val routeDecision = Router.route(
@@ -77,13 +102,22 @@ class AssistantOrchestrator(
         var redactionMapping: Map<String, String> = emptyMap()
         var tokensLocal = 0
         var tokensCloud = 0
+        var webSearches: List<WebSearchResponse> = emptyList()
+        var emailDrafts: List<EmailDraft> = emptyList()
+        var toolRounds = 0
 
         // 3. Execute on the chosen model role
         when (routeDecision.route) {
             RouteKind.LOCAL -> {
-                val fullPrompt = buildContextPrefix(contextNotes, includePrivate = true) + prompt
+                val effectiveUserPrompt = if (initialRedactionMapping.isNotEmpty()) {
+                    // On-device model never leaves the phone, so restore pre-redacted placeholders locally if needed
+                    Redactor.reinsert(prompt, initialRedactionMapping)
+                } else {
+                    prompt
+                }
+                val fullPrompt = buildContextPrefix(contextNotes, includePrivate = true) + effectiveUserPrompt
                 val res = aiClient.generate(AiRole.LOCAL, fullPrompt)
-                text = res.text
+                text = Redactor.reinsert(res.text, initialRedactionMapping)
                 ranOn = res.ranOn
                 tokensLocal = estimateTokens(fullPrompt) + estimateTokens(text)
             }
@@ -101,21 +135,36 @@ class AssistantOrchestrator(
                 // Redact strictly on device before any cloud call
                 val redaction = Redactor.redact(prompt)
                 redactedPrompt = redaction.redacted
-                redactionMapping = redaction.mapping
+                redactionMapping = initialRedactionMapping + redaction.mapping
                 tokensLocal += estimateTokens(prompt)
 
                 val cloudInput = buildContextPrefix(contextNotes, includePrivate = false) +
                     redaction.redacted +
                     "\n\n(Important: keep any [CATEGORY_N] placeholders unchanged in your reply.)"
 
-                val res = aiClient.generate(AiRole.CLOUD, cloudInput)
-                val rawReply = res.text
-                ranOn = res.ranOn
+                val toolsStatus = resolveCloudToolsStatus(online = online, keepOnDevice = keepOnDevice)
+                val cloudRes = aiClient.generateCloudWithTools(
+                    prompt = cloudInput,
+                    spriteClient = if (online && !keepOnDevice) spriteClient else null,
+                    toolsStatus = toolsStatus,
+                )
+                val rawReply = cloudRes.text
+                ranOn = cloudRes.ranOn
+                webSearches = cloudRes.webSearches
+                emailDrafts = cloudRes.emailDrafts.map { draft ->
+                    draft.copy(
+                        to = Redactor.reinsert(draft.to, redactionMapping),
+                        subject = Redactor.reinsert(draft.subject, redactionMapping),
+                        body = Redactor.reinsert(draft.body, redactionMapping),
+                    )
+                }
+                toolRounds = cloudRes.toolRounds
 
                 // Restore placeholders strictly on device
-                text = Redactor.reinsert(rawReply, redaction.mapping)
+                text = Redactor.reinsert(rawReply, redactionMapping)
 
-                val total = estimateTokens(cloudInput) + estimateTokens(rawReply)
+                val extraTokens = ceil(cloudRes.extraTextChars / 4.0).toInt()
+                val total = estimateTokens(cloudInput) + estimateTokens(rawReply) + extraTokens
                 if (ranOn == RanOn.CLOUD) {
                     tokensCloud = total
                 } else {
@@ -125,10 +174,20 @@ class AssistantOrchestrator(
 
             RouteKind.CLOUD -> {
                 val fullPrompt = buildContextPrefix(contextNotes, includePrivate = false) + prompt
-                val res = aiClient.generate(AiRole.CLOUD, fullPrompt)
-                text = res.text
-                ranOn = res.ranOn
-                val total = estimateTokens(fullPrompt) + estimateTokens(text)
+                val toolsStatus = resolveCloudToolsStatus(online = online, keepOnDevice = keepOnDevice)
+                val cloudRes = aiClient.generateCloudWithTools(
+                    prompt = fullPrompt,
+                    spriteClient = if (online && !keepOnDevice) spriteClient else null,
+                    toolsStatus = toolsStatus,
+                )
+                text = cloudRes.text
+                ranOn = cloudRes.ranOn
+                webSearches = cloudRes.webSearches
+                emailDrafts = cloudRes.emailDrafts
+                toolRounds = cloudRes.toolRounds
+
+                val extraTokens = ceil(cloudRes.extraTextChars / 4.0).toInt()
+                val total = estimateTokens(fullPrompt) + estimateTokens(text) + extraTokens
                 if (ranOn == RanOn.CLOUD) tokensCloud = total else tokensLocal = total
             }
         }
@@ -170,6 +229,9 @@ class AssistantOrchestrator(
             redactionMapping = redactionMapping,
             tokensLocal = tokensLocal,
             tokensCloud = tokensCloud,
+            webSearches = webSearches,
+            emailDrafts = emailDrafts,
+            toolRounds = toolRounds,
         )
     }
 
@@ -193,6 +255,19 @@ class AssistantOrchestrator(
             online = online,
             contextNotes = contextNotes,
         )
+    }
+
+    private suspend fun resolveCloudToolsStatus(
+        online: Boolean,
+        keepOnDevice: Boolean,
+    ): ToolsStatus? {
+        if (!online || keepOnDevice || spriteClient == null) return null
+        spriteClient.toolsStatus?.let { return it }
+        return try {
+            spriteClient.getToolsStatus(refresh = false)
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private suspend fun classifyPrompt(prompt: String): Pair<ClassifierResult, Boolean> {
@@ -221,5 +296,9 @@ class AssistantOrchestrator(
     private fun estimateTokens(text: String): Int {
         if (text.isEmpty()) return 0
         return max(1, ceil(text.length / 4.0).toInt())
+    }
+
+    companion object {
+        private val PRE_REDACTED_REGEX = Regex("""\[(?:EMAIL|PHONE|ADDRESS|MONEY|HEALTH|PERSON)_\d+]""")
     }
 }
