@@ -16,6 +16,7 @@ from .scheduler import ReminderScheduler
 from .tools import ConnectorTools, ToolError, weather
 from pathlib import Path as _Path
 import json as _json
+import os
 _SKILLS = _Path(__file__).resolve().parents[2] / 'shared' / 'skills.json'
 from .service import ApiError, HearthService
 
@@ -172,6 +173,8 @@ class HearthRequestHandler(BaseHTTPRequestHandler):
                 if method == "POST":
                     self._send_json(201, self.server.service.create_artifact(device_id, self._read_json()))
                     return
+            if (path.startswith("/v1/inbox") or path == "/v1/tools/send_email") and os.environ.get("HEARTH_ENABLE_MAIL") != "1":
+                raise ApiError(403, "Mail tools are disabled on this server.")
             if method == "GET" and (path == "/v1/inbox" or path.startswith("/v1/inbox/") or path == "/v1/weather"):
                 try:
                     if path == "/v1/weather":
