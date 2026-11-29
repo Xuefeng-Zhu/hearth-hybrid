@@ -23,6 +23,39 @@ class ApiError(Exception):
         self.message = message
 
 
+REPEATS = ("none", "daily", "weekdays", "weekly", "monthly")
+
+
+def next_occurrence(due_at: str, repeat: str, now: str) -> str | None:
+    """Next due time strictly after `now` for a repeating reminder (UTC ISO 'Z')."""
+    if repeat not in REPEATS or repeat == "none":
+        return None
+    from datetime import datetime, timedelta
+
+    def parse(v: str) -> datetime:
+        return datetime.fromisoformat(v.replace("Z", "+00:00"))
+
+    due, cur = parse(due_at), parse(now)
+    for _ in range(4000):
+        if repeat == "daily":
+            due += timedelta(days=1)
+        elif repeat == "weekdays":
+            due += timedelta(days=1)
+            while due.weekday() >= 5:
+                due += timedelta(days=1)
+        elif repeat == "weekly":
+            due += timedelta(weeks=1)
+        else:
+            month = due.month % 12 + 1
+            year = due.year + (1 if due.month == 12 else 0)
+            day = min(due.day, [31, 29 if year % 4 == 0 and (year % 100 or year % 400 == 0) else 28,
+                                31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1])
+            due = due.replace(year=year, month=month, day=day)
+        if due > cur:
+            return due.isoformat().replace("+00:00", "Z")
+    return None
+
+
 def _normalize_iso_utc(raw: str) -> str:
     if not isinstance(raw, str) or not raw.strip():
         raise ApiError(400, "due_at must be an ISO-8601 timestamp")
@@ -149,6 +182,9 @@ class HearthService:
         if not isinstance(body, str):
             raise ApiError(400, "body must be a string")
         due_at = _normalize_iso_utc(payload.get("due_at", ""))
+        repeat = payload.get("repeat", "none") or "none"
+        if repeat not in REPEATS:
+            raise ApiError(400, "repeat must be one of none, daily, weekdays, weekly, monthly")
         target_device = str(payload.get("device_id") or device_id)
         reminder_id = f"rem_{uuid.uuid4().hex[:12]}"
         checkpoint_id = f"chk_{uuid.uuid4().hex[:12]}"
@@ -165,10 +201,10 @@ class HearthService:
             )
             conn.execute(
                 """
-                INSERT INTO reminders (id, device_id, title, body, due_at, status, created_at, sent_at)
-                VALUES (?, ?, ?, ?, ?, 'scheduled', ?, NULL)
+                INSERT INTO reminders (id, device_id, title, body, due_at, status, created_at, sent_at, repeat)
+                VALUES (?, ?, ?, ?, ?, 'scheduled', ?, NULL, ?)
                 """,
-                (reminder_id, target_device, title.strip(), body, due_at, now),
+                (reminder_id, target_device, title.strip(), body, due_at, now, repeat),
             )
         return {
             "reminder": {
@@ -180,6 +216,7 @@ class HearthService:
                 "status": "scheduled",
                 "created_at": now,
                 "sent_at": None,
+                "repeat": repeat,
             },
             "checkpoint_id": checkpoint_id,
         }
@@ -254,6 +291,8 @@ class HearthService:
                         """,
                         (prev["key"], prev["value"], json.dumps(prev["tags"]), prev["updated_at"]),
                     )
+            elif entity_type == "artifact":
+                conn.execute("UPDATE artifacts SET deleted = 1 WHERE id = ?", (row["entity_id"],))
             elif entity_type == "reminder":
                 if before_raw is None:
                     conn.execute(
@@ -348,3 +387,36 @@ class HearthService:
             "tokens_sent_cloud": totals["tokens_sent_cloud"],
             "avg_latency_ms": round(float(totals["avg_latency_ms"]), 2),
         }
+
+
+    # ---- artifacts (saved replies / documents, like Hearth Artifacts) ----
+    def list_artifacts(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._db.transaction() as conn:
+            rows = conn.execute(
+                "SELECT id, device_id, title, kind, content, created_at FROM artifacts WHERE deleted = 0 "
+                "ORDER BY created_at DESC LIMIT ?", (max(1, min(limit, 200)),)).fetchall()
+        return [dict(r) for r in rows]
+
+    def create_artifact(self, device_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        title = payload.get("title")
+        content = payload.get("content")
+        kind = payload.get("kind", "note") or "note"
+        if not isinstance(title, str) or not title.strip() or len(title) > 200:
+            raise ApiError(400, "title must be a non-empty string (<=200)")
+        if not isinstance(content, str) or not content.strip() or len(content) > 200_000:
+            raise ApiError(400, "content must be a non-empty string")
+        if kind not in ("note", "plan", "list", "email", "search"):
+            raise ApiError(400, "kind must be note, plan, list, email or search")
+        artifact_id = f"art_{uuid.uuid4().hex[:12]}"
+        checkpoint_id = f"chk_{uuid.uuid4().hex[:12]}"
+        now = utc_now_iso()
+        with self._db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO timeline_events (id, device_id, action, entity_type, entity_id, summary, "
+                "before_state_json, undone, created_at) VALUES (?, ?, 'artifact.create', 'artifact', ?, ?, NULL, 0, ?)",
+                (checkpoint_id, device_id, artifact_id, f"artifact.create: {title.strip()}", now))
+            conn.execute(
+                "INSERT INTO artifacts (id, device_id, title, kind, content, deleted, created_at) "
+                "VALUES (?, ?, ?, ?, ?, 0, ?)", (artifact_id, device_id, title.strip(), kind, content, now))
+        return {"artifact": {"id": artifact_id, "device_id": device_id, "title": title.strip(), "kind": kind,
+                             "content": content, "created_at": now}, "checkpoint_id": checkpoint_id}

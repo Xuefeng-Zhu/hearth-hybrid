@@ -13,7 +13,10 @@ from .auth import authenticate_bearer
 from .db import Database
 from .pusher import FcmV1Pusher, Pusher
 from .scheduler import ReminderScheduler
-from .tools import ConnectorTools, ToolError
+from .tools import ConnectorTools, ToolError, weather
+from pathlib import Path as _Path
+import json as _json
+_SKILLS = _Path(__file__).resolve().parents[2] / 'shared' / 'skills.json'
 from .service import ApiError, HearthService
 
 MAX_BODY_BYTES = 1_048_576  # 1 MiB
@@ -159,6 +162,32 @@ class HearthRequestHandler(BaseHTTPRequestHandler):
                     self._send_json(200, self.server.service.get_route_log_stats())
                     return
 
+            if method == "GET" and path == "/v1/skills":
+                self._send_json(200, _json.loads(_SKILLS.read_text(encoding="utf-8")))
+                return
+            if path == "/v1/artifacts":
+                if method == "GET":
+                    self._send_json(200, {"artifacts": self.server.service.list_artifacts()})
+                    return
+                if method == "POST":
+                    self._send_json(201, self.server.service.create_artifact(device_id, self._read_json()))
+                    return
+            if method == "GET" and (path == "/v1/inbox" or path.startswith("/v1/inbox/") or path == "/v1/weather"):
+                try:
+                    if path == "/v1/weather":
+                        try:
+                            lat = float(query.get("lat", [""])[0]); lon = float(query.get("lon", [""])[0])
+                        except ValueError:
+                            raise ApiError(400, "lat and lon are required numbers") from None
+                        result = weather(lat, lon)
+                    elif path == "/v1/inbox":
+                        result = self.server.tools.inbox()
+                    else:
+                        result = self.server.tools.inbox_message(urllib.parse.unquote(path[len("/v1/inbox/"):]))
+                except ToolError as err:
+                    raise ApiError(err.status, str(err)) from None
+                self._send_json(200, result)
+                return
             if method == "GET" and path == "/v1/tools":
                 self._send_json(200, self.server.tools.status())
                 return

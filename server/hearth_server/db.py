@@ -62,6 +62,16 @@ CREATE TABLE IF NOT EXISTS route_logs (
     recorded_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS artifacts (
+    id TEXT PRIMARY KEY,
+    device_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'note',
+    content TEXT NOT NULL,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_reminders_due
     ON reminders (status, due_at);
 CREATE INDEX IF NOT EXISTS idx_timeline_created
@@ -87,6 +97,9 @@ class Database:
             if self.path != ":memory:":
                 self._conn.execute("PRAGMA journal_mode=WAL;")
             self._conn.executescript(SCHEMA_SQL)
+            cols = {r[1] for r in self._conn.execute("PRAGMA table_info(reminders)")}
+            if "repeat" not in cols:
+                self._conn.execute("ALTER TABLE reminders ADD COLUMN repeat TEXT NOT NULL DEFAULT 'none'")
             self._conn.commit()
 
     @contextmanager

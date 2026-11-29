@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "note": "Playbooks (Hearth 'Skills'). Clients turn a skill into a prompt; the router still decides on-device vs cloud. tools lists Sprite connector tools the cloud model may call.",
+  "skills": [
+    {"id": "morning-brief", "title": "Morning brief", "icon": "sun", "description": "Today's reminders, weather and what needs you.", "sensitivity": "low", "tools": [], "prompt": "Give me a short morning brief: today's reminders, the weather, and anything I should prepare for. Keep it to 5 bullets."},
+    {"id": "weekend-plan", "title": "Weekend with a toddler", "icon": "map", "description": "Find kid-friendly things to do nearby this weekend.", "sensitivity": "low", "tools": ["web_search"], "prompt": "Find 3 toddler-friendly things to do near me this weekend. Search the web, include links, and note indoor options if it rains."},
+    {"id": "dinner-plan", "title": "Plan dinner", "icon": "utensils", "description": "A week of family dinners with a shopping list.", "sensitivity": "low", "tools": [], "prompt": "Plan 5 easy weeknight family dinners and give me one combined shopping list grouped by aisle."},
+    {"id": "invite", "title": "Draft an invitation", "icon": "mail", "description": "Write an email invite; you approve before it is sent.", "sensitivity": "low", "tools": ["draft_email"], "prompt": "Draft a short, warm email inviting a friend to dinner this Saturday at 6pm. Ask me for their email address if you need it."},
+    {"id": "private-note", "title": "Remember privately", "icon": "shield", "description": "Store a code or detail only on this device.", "sensitivity": "high", "tools": [], "prompt": "Remember privately: "},
+    {"id": "health-question", "title": "Private health question", "icon": "heart", "description": "Asks with personal details redacted before any cloud call.", "sensitivity": "high", "tools": [], "prompt": "My child has a mild fever after vaccines. What should I watch for and when should I call the pediatrician?"}
+  ]
+}

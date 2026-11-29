@@ -165,3 +165,43 @@ class ConnectorTools:
         data = self._call(MAIL_PROVIDER, "POST", f"v0/inboxes/{quote(inbox, safe='')}/messages/send",
                           {"to": [to], "subject": subject, "text": text, "labels": ["hearth-hybrid"]})
         return {"sent": True, "from": inbox, "to": to, "message_id": data.get("message_id")}
+
+    # ---- inbox (AgentMail, read-only) ------------------------------------
+    def inbox(self, limit: int = 20) -> dict[str, Any]:
+        inbox = self._ensure_inbox()
+        data = self._call(MAIL_PROVIDER, "GET",
+                          f"v0/inboxes/{quote(inbox, safe='')}/messages?limit={max(1, min(limit, 50))}", None)
+        items = []
+        for m in data.get("messages") or []:
+            if not isinstance(m, dict):
+                continue
+            items.append({
+                "id": m.get("message_id"), "thread_id": m.get("thread_id"),
+                "from": m.get("from"), "to": m.get("to"), "subject": str(m.get("subject") or "")[:300],
+                "preview": str(m.get("preview") or "")[:400], "labels": m.get("labels") or [],
+                "timestamp": m.get("timestamp") or m.get("created_at"),
+            })
+        return {"address": inbox, "messages": items}
+
+    def inbox_message(self, message_id: str) -> dict[str, Any]:
+        if not message_id or len(message_id) > 512:
+            raise ToolError("message id required", 400)
+        inbox = self._ensure_inbox()
+        m = self._call(MAIL_PROVIDER, "GET",
+                       f"v0/inboxes/{quote(inbox, safe='')}/messages/{quote(message_id, safe='')}", None)
+        return {"id": m.get("message_id"), "from": m.get("from"), "to": m.get("to"),
+                "subject": m.get("subject"), "text": str(m.get("text") or m.get("extracted_text") or "")[:20000],
+                "timestamp": m.get("timestamp")}
+
+
+def weather(lat: float, lon: float, transport: Transport | None = None) -> dict[str, Any]:
+    """Current conditions + 3-day forecast from Open-Meteo (no key, no model)."""
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ToolError("lat/lon out of range", 400)
+    url = ("https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
+           "&current=temperature_2m,weather_code,wind_speed_10m"
+           "&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max"
+           "&forecast_days=3&timezone=auto&temperature_unit=fahrenheit&wind_speed_unit=mph" % (lat, lon))
+    data = (transport or _http)("GET", url, None, 8)
+    return {"current": data.get("current"), "daily": data.get("daily"), "timezone": data.get("timezone"),
+            "units": data.get("current_units"), "source": "open-meteo.com"}

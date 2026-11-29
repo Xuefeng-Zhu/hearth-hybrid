@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import uuid
+
 import logging
 import threading
 
+from .service import next_occurrence
 from .db import Database, utc_now_iso
 from .pusher import PushMessage, Pusher
 
@@ -57,7 +60,7 @@ class ReminderScheduler:
         with self._db.transaction() as conn:
             due_rows = conn.execute(
                 """
-                SELECT r.id, r.device_id, r.title, r.body, d.push_token
+                SELECT r.id, r.device_id, r.title, r.body, r.due_at, r.repeat, d.push_token
                 FROM reminders r
                 LEFT JOIN devices d ON d.id = r.device_id
                 WHERE r.status = 'scheduled' AND r.due_at <= ?
@@ -86,5 +89,13 @@ class ReminderScheduler:
                         "UPDATE reminders SET status = 'sent', sent_at = ? WHERE id = ? AND status = 'scheduled'",
                         (utc_now_iso(), row["id"]),
                     )
+                    nxt = next_occurrence(row["due_at"], row["repeat"], utc_now_iso())
+                    if nxt:
+                        conn.execute(
+                            "INSERT INTO reminders (id, device_id, title, body, due_at, status, created_at, sent_at, repeat) "
+                            "VALUES (?, ?, ?, ?, ?, 'scheduled', ?, NULL, ?)",
+                            (f"rem_{uuid.uuid4().hex[:12]}", row["device_id"], row["title"], row["body"], nxt,
+                             utc_now_iso(), row["repeat"]),
+                        )
                 dispatched += 1
         return dispatched
