@@ -159,7 +159,7 @@ const HIGH_COMPLEXITY_PATTERNS = [
 ];
 
 const WORLD_KNOWLEDGE_PATTERNS = [
-  /\b(?:weather|forecast|news|current|today's|latest|hours for|open now|directions to|flight|traffic|stock price|who won|what year|history of|capital of|best restaurants|near me|recipes? for|how far is)\b/i,
+  /\b(?:weather|forecast|news|current|today's|latest|hours for|open now|directions to|flight|traffic|stock price|who won|what year|history of|capital of|best restaurants|near me|recipes? for|how far is|search the web|web search|look up online|(?:draft|send|write)\s+an?\s+(?:[\w,]+\s+){0,3}email)\b/i,
 ];
 
 /**

@@ -9,6 +9,7 @@
 import { routeRequest, classifyPromptFallback } from './router.js';
 import { redact, reinsert } from './redact.js';
 import { getFirebaseContext, InferenceSource } from './firebase.js';
+import { buildCloudToolsConfig, runChatWithTools } from './tools.js';
 
 function estimateTokens(text) {
   if (!text) return 0;
@@ -141,6 +142,28 @@ export async function runAssistant(prompt, options = {}) {
   let redactionMapping = null;
   let tokensLocal = 0;
   let tokensCloud = 0;
+  let toolUses = [];
+  let webSearches = [];
+  let emailDrafts = [];
+  let toolRounds = 0;
+
+  async function resolveCloudTools() {
+    if (!online || keepOnDevice) return undefined;
+    let activeToolsStatus = options.toolsStatus ?? options.apiClient?.toolsStatus ?? null;
+    if (!activeToolsStatus && typeof options.apiClient?.getToolsStatus === 'function') {
+      try {
+        activeToolsStatus = await options.apiClient.getToolsStatus();
+      } catch {
+        activeToolsStatus = null;
+      }
+    }
+    return buildCloudToolsConfig({
+      route: routeDecision.route,
+      online,
+      keepOnDevice,
+      toolsStatus: activeToolsStatus,
+    });
+  }
 
   // 3. Execute on the chosen model
   if (routeDecision.route === 'local') {
@@ -173,30 +196,51 @@ export async function runAssistant(prompt, options = {}) {
       redactedPrompt +
       '\n\n(Important: keep any [CATEGORY_N] placeholders unchanged in your reply.)';
 
-    const result = await models.cloud.generateContent(cloudInput);
-    const response = result.response;
-    const rawReply = response.text();
-    ranOn = detectRanOn(response, 'cloud');
+    const tools = await resolveCloudTools();
+    const chatRes = await runChatWithTools({
+      model: models.cloud,
+      input: cloudInput,
+      tools,
+      spriteClient: tools ? options.apiClient : null,
+    });
+    const rawReply = chatRes.text;
+    ranOn = detectRanOn(chatRes.response, 'cloud');
+    toolUses = chatRes.toolUses;
+    webSearches = chatRes.webSearches;
+    emailDrafts = chatRes.emailDrafts;
+    toolRounds = chatRes.rounds;
 
-    // Restore placeholders locally on device
+    // Restore placeholders locally on device for user-facing reply text only
     text = reinsert(rawReply, redactionMapping);
 
+    const extraTokens = Math.ceil((chatRes.extraTextChars || 0) / 4);
     if (ranOn === 'cloud') {
-      tokensCloud = estimateTokens(cloudInput) + estimateTokens(rawReply);
+      tokensCloud = estimateTokens(cloudInput) + estimateTokens(rawReply) + extraTokens;
     } else {
-      tokensLocal += estimateTokens(cloudInput) + estimateTokens(rawReply);
+      tokensLocal += estimateTokens(cloudInput) + estimateTokens(rawReply) + extraTokens;
     }
   } else {
     // 'cloud' (PREFER_IN_CLOUD)
     const fullPrompt = buildContextPrefix(contextNotes, false) + prompt;
-    const result = await models.cloud.generateContent(fullPrompt);
-    const response = result.response;
-    text = response.text();
-    ranOn = detectRanOn(response, 'cloud');
+    const tools = await resolveCloudTools();
+    const chatRes = await runChatWithTools({
+      model: models.cloud,
+      input: fullPrompt,
+      tools,
+      spriteClient: tools ? options.apiClient : null,
+    });
+    text = chatRes.text;
+    ranOn = detectRanOn(chatRes.response, 'cloud');
+    toolUses = chatRes.toolUses;
+    webSearches = chatRes.webSearches;
+    emailDrafts = chatRes.emailDrafts;
+    toolRounds = chatRes.rounds;
+
+    const extraTokens = Math.ceil((chatRes.extraTextChars || 0) / 4);
     if (ranOn === 'cloud') {
-      tokensCloud = estimateTokens(fullPrompt) + estimateTokens(text);
+      tokensCloud = estimateTokens(fullPrompt) + estimateTokens(text) + extraTokens;
     } else {
-      tokensLocal = estimateTokens(fullPrompt) + estimateTokens(text);
+      tokensLocal = estimateTokens(fullPrompt) + estimateTokens(text) + extraTokens;
     }
   }
 
@@ -252,5 +296,9 @@ export async function runAssistant(prompt, options = {}) {
     redactionMapping,
     tokensLocal,
     tokensCloud,
+    toolUses,
+    webSearches,
+    emailDrafts,
+    toolRounds,
   };
 }

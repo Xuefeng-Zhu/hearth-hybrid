@@ -22,6 +22,7 @@ import {
 } from 'firebase/ai';
 
 import { DEFAULT_POLICY } from './router.js';
+import { buildCloudToolsConfig } from './tools.js';
 
 export { InferenceMode, InferenceSource };
 
@@ -34,7 +35,7 @@ const CLASSIFIER_SYSTEM_PROMPT = [
   '{"sensitive": boolean, "complexity": "low"|"high", "needs_world_knowledge": boolean}',
   'Mark sensitive=true for personal names, health/medical info, money/bills, addresses, phones, emails, or codes.',
   'Mark complexity="high" for multi-day planning, budgets, comparisons, or detailed itineraries.',
-  'Mark needs_world_knowledge=true for current facts, weather, hours, news, or external lookup.',
+  'Mark needs_world_knowledge=true for current facts, weather, hours, news, web search, drafting/sending email, or external lookup.',
 ].join(' ');
 
 const EMBER_SYSTEM_PROMPT = [
@@ -42,6 +43,12 @@ const EMBER_SYSTEM_PROMPT = [
   'Give clear, actionable answers for notes, reminders, family schedules, and household planning.',
   'If the prompt contains privacy placeholders like [PERSON_1], [HEALTH_1], [MONEY_1], [ADDRESS_1], [PHONE_1], or [EMAIL_1],',
   'keep those exact placeholder tokens intact in your response so the device can restore them locally.',
+].join(' ');
+
+const CLOUD_SYSTEM_PROMPT = [
+  EMBER_SYSTEM_PROMPT,
+  'When web_search is available, use it for live facts, local places, hours, weather, news, or links.',
+  'When draft_email is available and the user asks to write or send an email to a recipient, call draft_email so the user can review and confirm sending in the app.',
 ].join(' ');
 
 function getEnv(key) {
@@ -174,7 +181,7 @@ export function getFirebaseContext() {
       mode: resolveMode('cloud', InferenceMode.PREFER_IN_CLOUD),
       inCloudParams: {
         model: cloudModelName,
-        systemInstruction: EMBER_SYSTEM_PROMPT,
+        systemInstruction: CLOUD_SYSTEM_PROMPT,
       },
       onDeviceParams: {
         createOptions: {
@@ -194,6 +201,21 @@ export function getFirebaseContext() {
     appCheckMode,
   };
   return cachedContext;
+}
+
+/**
+ * Sync cached /v1/tools connector availability onto ONLY the PREFER_IN_CLOUD
+ * model instance (`models.cloud`). Local/classifier/hybrid instances never receive tools.
+ */
+export function syncCloudModelTools(toolsStatus, { online = true, keepOnDevice = false } = {}) {
+  const ctx = getFirebaseContext();
+  if (!ctx?.models?.cloud) return;
+  ctx.models.cloud.tools = buildCloudToolsConfig({
+    route: 'cloud',
+    online,
+    keepOnDevice,
+    toolsStatus,
+  });
 }
 
 /**

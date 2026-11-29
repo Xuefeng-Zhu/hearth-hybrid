@@ -18,6 +18,11 @@ export class SpriteClient {
     ).replace(/\/+$/, '');
     this._credentials = this._loadCredentials();
     this._registerPromise = null;
+    this._toolsStatus = null;
+  }
+
+  get toolsStatus() {
+    return this._toolsStatus;
   }
 
   _loadCredentials() {
@@ -204,6 +209,47 @@ export class SpriteClient {
   /** GET /v1/route-log */
   async getRouteLog() {
     return this._request('/v1/route-log');
+  }
+
+  /**
+   * GET /v1/tools
+   * Caches connector tool availability at startup; pass { refresh: true } on reconnect.
+   */
+  async getToolsStatus({ refresh = false } = {}) {
+    if (!refresh && this._toolsStatus) {
+      return this._toolsStatus;
+    }
+    const status = await this._request('/v1/tools');
+    this._toolsStatus = status;
+    return status;
+  }
+
+  /** POST /v1/tools/web_search */
+  async webSearch({ query, max_results } = {}) {
+    const payload = { query };
+    if (max_results !== undefined && max_results !== null) {
+      payload.max_results = max_results;
+    }
+    return this._request('/v1/tools/web_search', {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  /** POST /v1/tools/send_email (strictly requires explicit user confirmation) */
+  async sendEmail({ to, subject, text, confirmed = false } = {}) {
+    if (confirmed !== true) {
+      throw new Error('User confirmation is required before sending an email.');
+    }
+    return this._request('/v1/tools/send_email', {
+      method: 'POST',
+      body: {
+        to,
+        subject,
+        text,
+        confirmed: true,
+      },
+    });
   }
 }
 

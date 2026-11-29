@@ -2,9 +2,11 @@ import {
   getFirebaseContext,
   checkOnDeviceAvailability,
   isFirebaseConfigured,
+  syncCloudModelTools,
 } from './firebase.js';
 import { runAssistant } from './assistant.js';
 import { spriteApi } from './api.js';
+import { isSafeHttpUrl } from './tools.js';
 import { createEmberMascot, setEmberPose } from './ember.js';
 import { mountIcons, iconMarkup, createIcon } from './icons.js';
 import { renderMarkdown } from './markdown.js';
@@ -26,6 +28,8 @@ let privateMemory = loadPrivateMemory();
 let remindersData = [];
 let latestRemoteRoutingStats = null;
 let spriteOnline = false;
+let toolsStatus = null;
+let hasLoadedToolsOnce = false;
 let isSending = false;
 let poseResetTimer = null;
 let onDeviceState = {
