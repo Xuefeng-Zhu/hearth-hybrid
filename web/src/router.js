@@ -150,8 +150,9 @@ const SENSITIVE_PATTERNS = [
   /(?:\+\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}\b/, // phone
   /(?:\$|USD\s*)\d[\d,]*(?:\.\d{2})?|\b\d[\d,]*(?:\.\d{2})?\s*(?:dollars|USD)\b/i, // money
   /\b\d{1,5}\s+(?:[A-Z][a-zA-Z0-9]+\s+){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Place|Pl)\.?\b/, // address
-  /\b(?:asthma|diabetes|adhd|eczema|migraine|anxiety|depression|peanut allergy|shellfish allergy|gluten intolerance|lactose intolerance|high blood pressure|hypertension|albuterol|insulin|amoxicillin|ibuprofen|epipen|inhaler|zoloft|adderall|ritalin|metformin|lisinopril|prescription|biopsy|mri|therapy|doctor|pediatrician|medication|diagnosis|symptoms|ssn|social security|bank account|routing number|password|pin code|door code|alarm code|salary|mortgage|tuition|daycare bill|medical bill|private)\b/i,
+  /\b(?:asthma|diabetes|adhd|eczema|migraine|anxiety|depression|peanut allergy|shellfish allergy|gluten intolerance|lactose intolerance|high blood pressure|hypertension|albuterol|insulin|amoxicillin|ibuprofen|epipen|inhaler|zoloft|adderall|ritalin|metformin|lisinopril|prescription|biopsy|mri|therapy|doctor|pediatrician|medication|diagnosis|symptoms|ssn|social security|bank account|routing number|password|pin code|door code|alarm code|salary|mortgage|tuition|daycare bill|medical bill|privat(?:e|ely))\b/i,
   /\b(?:Dr|Mr|Mrs|Ms|Prof)\.?\s+[A-Z][a-z]+/,
+  /\[(?:EMAIL|PHONE|ADDRESS|MONEY|HEALTH|PERSON)_\d+\]/,
 ];
 
 const HIGH_COMPLEXITY_PATTERNS = [

@@ -9,6 +9,24 @@ import { getAppCheckToken } from './firebase.js';
 
 const DEVICE_STORAGE_KEY = 'hearth_hybrid_sprite_device_v1';
 
+function buildApiError(method, path, status, errText) {
+  let detail = errText;
+  try {
+    const parsed = JSON.parse(errText);
+    if (parsed?.error) detail = parsed.error;
+  } catch {
+    // keep raw text
+  }
+  const err = new Error(
+    detail
+      ? `Sprite ${method} ${path} failed (${status}): ${detail}`
+      : `Sprite ${method} ${path} failed (${status})`
+  );
+  err.status = status;
+  err.detail = detail;
+  return err;
+}
+
 export class SpriteClient {
   constructor(baseUrl) {
     this.baseUrl = (
@@ -87,14 +105,14 @@ export class SpriteClient {
       });
       if (!retry.ok) {
         const errText = await retry.text().catch(() => '');
-        throw new Error(`Sprite ${method} ${path} failed (${retry.status}): ${errText}`);
+        throw buildApiError(method, path, retry.status, errText);
       }
       return retry.json();
     }
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
-      throw new Error(`Sprite ${method} ${path} failed (${res.status}): ${errText}`);
+      throw buildApiError(method, path, res.status, errText);
     }
     return res.json();
   }
@@ -162,8 +180,8 @@ export class SpriteClient {
   }
 
   /** POST /v1/reminders */
-  async createReminder({ title, body = '', due_at, device_id }) {
-    const payload = { title, body, due_at };
+  async createReminder({ title, body = '', due_at, repeat = 'none', device_id }) {
+    const payload = { title, body, due_at, repeat: repeat || 'none' };
     if (device_id) payload.device_id = device_id;
     return this._request('/v1/reminders', {
       method: 'POST',
@@ -209,6 +227,42 @@ export class SpriteClient {
   /** GET /v1/route-log */
   async getRouteLog() {
     return this._request('/v1/route-log');
+  }
+
+  /** GET /v1/weather?lat=&lon= */
+  async getWeather({ lat, lon }) {
+    const qs = `?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`;
+    return this._request(`/v1/weather${qs}`);
+  }
+
+  /** GET /v1/inbox */
+  async getInbox() {
+    return this._request('/v1/inbox');
+  }
+
+  /** GET /v1/inbox/{id} */
+  async getInboxMessage(id) {
+    return this._request(`/v1/inbox/${encodeURIComponent(id)}`);
+  }
+
+  /** GET /v1/skills */
+  async getSkills() {
+    const data = await this._request('/v1/skills');
+    return data.skills ?? [];
+  }
+
+  /** GET /v1/artifacts */
+  async listArtifacts() {
+    const data = await this._request('/v1/artifacts');
+    return data.artifacts ?? [];
+  }
+
+  /** POST /v1/artifacts */
+  async createArtifact({ title, kind = 'note', content }) {
+    return this._request('/v1/artifacts', {
+      method: 'POST',
+      body: { title, kind, content },
+    });
   }
 
   /**

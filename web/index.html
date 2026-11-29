@@ -46,11 +46,11 @@
             type="button"
             class="nav-link tab"
             role="tab"
-            data-tab="timeline"
-            data-view="timeline"
+            data-tab="inbox"
+            data-view="inbox"
             aria-selected="false"
           >
-            <span data-icon="clock"></span> Timeline
+            <span data-icon="inbox"></span> Inbox
           </button>
           <button
             type="button"
@@ -71,6 +71,36 @@
             aria-selected="false"
           >
             <span data-icon="book"></span> Memory
+          </button>
+          <button
+            type="button"
+            class="nav-link tab"
+            role="tab"
+            data-tab="timeline"
+            data-view="timeline"
+            aria-selected="false"
+          >
+            <span data-icon="clock"></span> Timeline
+          </button>
+          <button
+            type="button"
+            class="nav-link tab"
+            role="tab"
+            data-tab="skills"
+            data-view="skills"
+            aria-selected="false"
+          >
+            <span data-icon="skill"></span> Skills
+          </button>
+          <button
+            type="button"
+            class="nav-link tab"
+            role="tab"
+            data-tab="artifacts"
+            data-view="artifacts"
+            aria-selected="false"
+          >
+            <span data-icon="files"></span> Artifacts
           </button>
           <button
             type="button"
@@ -343,6 +373,72 @@
           </div>
         </section>
 
+        <!-- Inbox View -->
+        <section id="tab-inbox" class="view panel tab-pane" role="tabpanel" aria-labelledby="view-title">
+          <div class="section-intro split-heading">
+            <div>
+              <h2>Inbox</h2>
+              <p id="inbox-subtitle">Review household mail and ask Ember for redacted summaries.</p>
+            </div>
+            <div class="section-actions">
+              <span id="inbox-address-pill" class="status-pill status-pill--muted hidden"></span>
+              <button id="refresh-inbox-btn" type="button" class="btn-secondary btn-sm">
+                <span data-icon="refresh" data-icon-size="16"></span>
+                <span>Check mail</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="inbox-state"></div>
+
+          <div id="inbox-workspace" class="inbox-workspace hidden">
+            <div id="inbox-list" class="inbox-list-pane" role="listbox" aria-label="Inbox messages"></div>
+            <article id="inbox-reader" class="inbox-reader-pane card" aria-live="polite"></article>
+          </div>
+        </section>
+
+        <!-- Reminders View -->
+        <section id="tab-reminders" class="view panel tab-pane" role="tabpanel" aria-labelledby="view-title">
+          <div class="section-intro">
+            <h2>Reminders</h2>
+            <p>Schedule one-time or repeating household reminders synced through your Sprite backend.</p>
+          </div>
+
+          <form id="reminder-form" class="card-form card">
+            <div class="form-row">
+              <label class="field-group">
+                <span>Title</span>
+                <input id="rem-title" type="text" placeholder="e.g. Soccer pickup" required />
+              </label>
+              <label class="field-group">
+                <span>Due</span>
+                <input id="rem-due" type="datetime-local" required />
+              </label>
+            </div>
+            <div class="form-row">
+              <label class="field-group">
+                <span>Details</span>
+                <input id="rem-body" type="text" placeholder="Optional details" />
+              </label>
+              <label class="field-group">
+                <span>Repeat</span>
+                <select id="rem-repeat">
+                  <option value="none">Does not repeat</option>
+                  <option value="daily">Daily</option>
+                  <option value="weekdays">Weekdays</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="monthly">Monthly</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-footer form-footer--end">
+              <button type="submit" class="btn-primary btn-sm">Schedule reminder</button>
+            </div>
+          </form>
+
+          <div id="reminders-list" class="item-list"></div>
+        </section>
+
         <!-- Memory View -->
         <section id="tab-memory" class="view panel tab-pane" role="tabpanel" aria-labelledby="view-title">
           <div class="section-intro">
@@ -377,36 +473,6 @@
           <div id="memory-list" class="item-list"></div>
         </section>
 
-        <!-- Reminders View -->
-        <section id="tab-reminders" class="view panel tab-pane" role="tabpanel" aria-labelledby="view-title">
-          <div class="section-intro">
-            <h2>Reminders</h2>
-            <p>Schedule upcoming household reminders synced through your Sprite backend.</p>
-          </div>
-
-          <form id="reminder-form" class="card-form card">
-            <div class="form-row">
-              <label class="field-group">
-                <span>Title</span>
-                <input id="rem-title" type="text" placeholder="e.g. Soccer pickup" required />
-              </label>
-              <label class="field-group">
-                <span>Due</span>
-                <input id="rem-due" type="datetime-local" required />
-              </label>
-            </div>
-            <label class="field-group">
-              <span>Details</span>
-              <input id="rem-body" type="text" placeholder="Optional details" />
-            </label>
-            <div class="form-footer form-footer--end">
-              <button type="submit" class="btn-primary btn-sm">Schedule reminder</button>
-            </div>
-          </form>
-
-          <div id="reminders-list" class="item-list"></div>
-        </section>
-
         <!-- Timeline View -->
         <section id="tab-timeline" class="view panel tab-pane" role="tabpanel" aria-labelledby="view-title">
           <div class="section-intro split-heading">
@@ -420,6 +486,40 @@
             </button>
           </div>
           <div id="timeline-list" class="item-list"></div>
+        </section>
+
+        <!-- Skills View -->
+        <section id="tab-skills" class="view panel tab-pane" role="tabpanel" aria-labelledby="view-title">
+          <div class="section-intro split-heading">
+            <div>
+              <h2>Reusable playbooks</h2>
+              <p>Start a household routine in Chat. High-sensitivity playbooks stay on device or redact personal details before cloud calls.</p>
+            </div>
+            <button id="refresh-skills-btn" type="button" class="btn-secondary btn-sm">
+              <span data-icon="refresh" data-icon-size="16"></span>
+              <span>Refresh</span>
+            </button>
+          </div>
+          <div id="skills-grid" class="skills-grid" aria-label="Skills"></div>
+        </section>
+
+        <!-- Artifacts View -->
+        <section id="tab-artifacts" class="view panel tab-pane" role="tabpanel" aria-labelledby="view-title">
+          <div class="section-intro split-heading">
+            <div>
+              <h2>Saved work</h2>
+              <p>Plans, lists, and notes saved from your conversations with Ember.</p>
+            </div>
+            <button id="refresh-artifacts-btn" type="button" class="btn-secondary btn-sm">
+              <span data-icon="refresh" data-icon-size="16"></span>
+              <span>Refresh</span>
+            </button>
+          </div>
+          <div id="artifacts-state"></div>
+          <div id="artifacts-workspace" class="artifacts-workspace hidden">
+            <div id="artifacts-list" class="artifacts-list-pane" role="listbox" aria-label="Saved artifacts"></div>
+            <article id="artifacts-preview" class="artifacts-preview-pane card" aria-live="polite"></article>
+          </div>
         </section>
 
         <!-- Routing Log View -->
@@ -437,9 +537,91 @@
           <div id="routing-stats" class="stats-grid"></div>
         </section>
       </main>
+
+      <!-- Mobile Bottom Navigation (5 items: Home, Chat, Inbox, Reminders, More) -->
+      <nav class="mobile-bottom-nav mobile-only" aria-label="Primary mobile navigation">
+        <button
+          type="button"
+          class="mobile-nav-item tab tab--active"
+          data-tab="home"
+          aria-current="page"
+        >
+          <span class="mobile-nav-pill"><span data-icon="home" data-icon-size="20"></span></span>
+          <span class="mobile-nav-label">Home</span>
+        </button>
+        <button type="button" class="mobile-nav-item tab" data-tab="chat">
+          <span class="mobile-nav-pill"><span data-icon="message" data-icon-size="20"></span></span>
+          <span class="mobile-nav-label">Chat</span>
+        </button>
+        <button type="button" class="mobile-nav-item tab" data-tab="inbox">
+          <span class="mobile-nav-pill"><span data-icon="inbox" data-icon-size="20"></span></span>
+          <span class="mobile-nav-label">Inbox</span>
+        </button>
+        <button type="button" class="mobile-nav-item tab" data-tab="reminders">
+          <span class="mobile-nav-pill"><span data-icon="bell" data-icon-size="20"></span></span>
+          <span class="mobile-nav-label">Reminders</span>
+        </button>
+        <button
+          type="button"
+          class="mobile-nav-item"
+          id="open-more-btn"
+          aria-haspopup="dialog"
+          aria-controls="more-sheet"
+          aria-expanded="false"
+        >
+          <span class="mobile-nav-pill"><span data-icon="more" data-icon-size="20"></span></span>
+          <span class="mobile-nav-label">More</span>
+        </button>
+      </nav>
     </div>
 
-    <!-- Mobile Navigation Drawer (matches Hearth mobile.css) -->
+    <!-- Mobile More Bottom Sheet (Memory, Timeline, Skills, Artifacts, Routing log + Settings) -->
+    <dialog class="mobile-only more-sheet" id="more-sheet" aria-labelledby="more-sheet-title">
+      <div class="more-sheet__inner">
+        <header class="more-sheet__header split-heading">
+          <h2 id="more-sheet-title">More</h2>
+          <form method="dialog">
+            <button type="submit" class="icon-button" aria-label="Close More menu">
+              <span data-icon="x" data-icon-size="20"></span>
+            </button>
+          </form>
+        </header>
+        <nav class="more-sheet__grid" aria-label="More views">
+          <button type="button" class="nav-link tab" data-tab="memory" data-view="memory">
+            <span data-icon="book"></span> Memory
+          </button>
+          <button type="button" class="nav-link tab" data-tab="timeline" data-view="timeline">
+            <span data-icon="clock"></span> Timeline
+          </button>
+          <button type="button" class="nav-link tab" data-tab="skills" data-view="skills">
+            <span data-icon="skill"></span> Skills
+          </button>
+          <button type="button" class="nav-link tab" data-tab="artifacts" data-view="artifacts">
+            <span data-icon="files"></span> Artifacts
+          </button>
+          <button type="button" class="nav-link tab" data-tab="routing" data-view="routing">
+            <span data-icon="route"></span> Routing log
+          </button>
+        </nav>
+        <div class="more-sheet__footer">
+          <p class="workspace-status">
+            <span class="dot" aria-hidden="true"></span>
+            <span id="more-mode-label">Hybrid mode</span>
+          </p>
+          <button
+            type="button"
+            class="nav-link settings-trigger"
+            id="more-settings-btn"
+            aria-haspopup="dialog"
+            aria-controls="settings-dialog"
+          >
+            <span data-icon="settings"></span> Settings
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Mobile Navigation Drawer -->
     <dialog class="mobile-only workspace-drawer" id="workspace-drawer" aria-labelledby="workspace-title">
       <header class="workspace-drawer-header split-heading">
         <div class="brand brand--compact">
@@ -466,14 +648,23 @@
           <button type="button" class="nav-link tab" data-tab="chat" data-view="chat">
             <span data-icon="message"></span> Chat
           </button>
-          <button type="button" class="nav-link tab" data-tab="timeline" data-view="timeline">
-            <span data-icon="clock"></span> Timeline
+          <button type="button" class="nav-link tab" data-tab="inbox" data-view="inbox">
+            <span data-icon="inbox"></span> Inbox
           </button>
           <button type="button" class="nav-link tab" data-tab="reminders" data-view="reminders">
             <span data-icon="bell"></span> Reminders
           </button>
           <button type="button" class="nav-link tab" data-tab="memory" data-view="memory">
             <span data-icon="book"></span> Memory
+          </button>
+          <button type="button" class="nav-link tab" data-tab="timeline" data-view="timeline">
+            <span data-icon="clock"></span> Timeline
+          </button>
+          <button type="button" class="nav-link tab" data-tab="skills" data-view="skills">
+            <span data-icon="skill"></span> Skills
+          </button>
+          <button type="button" class="nav-link tab" data-tab="artifacts" data-view="artifacts">
+            <span data-icon="files"></span> Artifacts
           </button>
           <button type="button" class="nav-link tab" data-tab="routing" data-view="routing">
             <span data-icon="route"></span> Routing log
@@ -530,6 +721,9 @@
         </footer>
       </div>
     </dialog>
+
+    <!-- Floating Toast (Artifact save + Undo) -->
+    <div id="app-toast" class="app-toast hidden" role="status" aria-live="polite"></div>
 
     <script type="module" src="/src/main.js"></script>
   </body>

@@ -35,25 +35,31 @@ function parseClassifierJson(rawText) {
   return null;
 }
 
+const PRE_REDACTED_RE = /\[(?:EMAIL|PHONE|ADDRESS|MONEY|HEALTH|PERSON)_\d+\]/;
+
 /**
  * Classify a prompt strictly on-device, falling back to deterministic regex/keywords.
  * Never calls a cloud model for classification.
  */
 export async function classifyPrompt(prompt, classifierModel) {
+  const hasPlaceholders = PRE_REDACTED_RE.test(String(prompt ?? ''));
   if (classifierModel) {
     try {
       const res = await classifierModel.generateContent(prompt);
       const text = res?.response?.text?.() ?? '';
       const parsed = parseClassifierJson(text);
       if (parsed) {
+        if (hasPlaceholders) parsed.sensitive = true;
         return { classifier: parsed, usedFallbackClassifier: false };
       }
     } catch {
       // On-device classifier unavailable; fall back to local regex/keyword classifier.
     }
   }
+  const fallback = classifyPromptFallback(prompt);
+  if (hasPlaceholders) fallback.sensitive = true;
   return {
-    classifier: classifyPromptFallback(prompt),
+    classifier: fallback,
     usedFallbackClassifier: true,
   };
 }
@@ -188,7 +194,10 @@ export async function runAssistant(prompt, options = {}) {
     // Redact strictly on device before any cloud call
     const redaction = redact(prompt);
     redactedPrompt = redaction.redacted;
-    redactionMapping = redaction.mapping;
+    redactionMapping = {
+      ...(options.initialRedactionMapping || {}),
+      ...redaction.mapping,
+    };
     tokensLocal += estimateTokens(prompt);
 
     const cloudInput =
@@ -207,7 +216,12 @@ export async function runAssistant(prompt, options = {}) {
     ranOn = detectRanOn(chatRes.response, 'cloud');
     toolUses = chatRes.toolUses;
     webSearches = chatRes.webSearches;
-    emailDrafts = chatRes.emailDrafts;
+    emailDrafts = (chatRes.emailDrafts || []).map((draft) => ({
+      ...draft,
+      to: reinsert(draft.to, redactionMapping),
+      subject: reinsert(draft.subject, redactionMapping),
+      text: reinsert(draft.text, redactionMapping),
+    }));
     toolRounds = chatRes.rounds;
 
     // Restore placeholders locally on device for user-facing reply text only
