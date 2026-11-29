@@ -19,11 +19,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -47,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.frankzhu.hearthhybrid.core.HearthHelpers
 import com.frankzhu.hearthhybrid.data.Reminder
 import com.frankzhu.hearthhybrid.ui.HearthUiState
 import com.frankzhu.hearthhybrid.ui.ReminderPrepState
@@ -56,10 +60,18 @@ import com.frankzhu.hearthhybrid.ui.components.HearthIcons
 import com.frankzhu.hearthhybrid.ui.components.RouteBadgePill
 import com.frankzhu.hearthhybrid.ui.theme.HearthTheme
 
+private val REPEAT_OPTIONS = listOf(
+    "none" to "Does not repeat",
+    "daily" to "Daily",
+    "weekdays" to "Weekdays",
+    "weekly" to "Weekly",
+    "monthly" to "Monthly",
+)
+
 @Composable
 fun RemindersScreen(
     state: HearthUiState,
-    onCreateReminder: (title: String, body: String, dueInMinutes: Long) -> Unit,
+    onCreateReminder: (title: String, body: String, dueInMinutes: Long, repeat: String) -> Unit,
     onPrepOnDevice: (Reminder) -> Unit,
     onDismissPrep: () -> Unit,
     onRefresh: () -> Unit,
@@ -82,7 +94,7 @@ fun RemindersScreen(
                     color = colors.text,
                 )
                 Text(
-                    text = "Upcoming household reminders synced with Sprite. Tap Prep checklist to summarize steps on device.",
+                    text = "Schedule one-time or repeating household reminders synced with Sprite. Tap Prep checklist to summarize steps on device.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.secondaryText,
                 )
@@ -189,8 +201,8 @@ fun RemindersScreen(
     if (showCreateDialog) {
         CreateReminderDialog(
             onDismiss = { showCreateDialog = false },
-            onConfirm = { title, body, minutes ->
-                onCreateReminder(title, body, minutes)
+            onConfirm = { title, body, minutes, repeat ->
+                onCreateReminder(title, body, minutes, repeat)
                 showCreateDialog = false
             },
         )
@@ -214,6 +226,7 @@ private fun ReminderCard(
         reminder.status.equals("complete", ignoreCase = true)
     val stateBg = if (isComplete) colors.badgeDeviceBg else colors.badgePrivateBg
     val stateFg = if (isComplete) colors.badgeDeviceFg else colors.badgePrivateFg
+    val repeatLabel = remember(reminder.repeat) { HearthHelpers.formatRepeatLabel(reminder.repeat) }
 
     Surface(
         color = colors.paper,
@@ -261,16 +274,48 @@ private fun ReminderCard(
                         )
                     }
 
-                    Surface(
-                        color = stateBg,
-                        shape = RoundedCornerShape(999.dp),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Text(
-                            text = reminder.status,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = stateFg,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                        )
+                        if (repeatLabel.isNotBlank()) {
+                            Surface(
+                                color = colors.badgePrivateBg,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, colors.badgePrivateBorder),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = HearthIcons.Repeat,
+                                        contentDescription = null,
+                                        tint = colors.badgePrivateFg,
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                    Text(
+                                        text = repeatLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.badgePrivateFg,
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            color = stateBg,
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            Text(
+                                text = reminder.status,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = stateFg,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            )
+                        }
                     }
                 }
 
@@ -327,14 +372,17 @@ private fun ReminderCard(
 @Composable
 private fun CreateReminderDialog(
     onDismiss: () -> Unit,
-    onConfirm: (title: String, body: String, dueInMinutes: Long) -> Unit,
+    onConfirm: (title: String, body: String, dueInMinutes: Long, repeat: String) -> Unit,
 ) {
     val colors = HearthTheme.colors
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
     var dueMinutes by remember { mutableLongStateOf(60L) }
+    var repeat by remember { mutableStateOf("none") }
+    var repeatMenuExpanded by remember { mutableStateOf(false) }
 
     val presets = listOf(15L to "15 min", 60L to "1 hour", 1440L to "Tomorrow")
+    val selectedRepeatLabel = REPEAT_OPTIONS.firstOrNull { it.first == repeat }?.second ?: "Does not repeat"
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = colors.focus,
@@ -405,11 +453,79 @@ private fun CreateReminderDialog(
                         )
                     }
                 }
+
+                Text("Repeat", style = MaterialTheme.typography.labelMedium, color = colors.muted)
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { repeatMenuExpanded = true },
+                        color = colors.fieldSurface,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (repeatMenuExpanded) colors.focus else colors.fieldEdge,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = HearthIcons.Repeat,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = selectedRepeatLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.text,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowDropDown,
+                                contentDescription = "Select repeat schedule",
+                                tint = colors.muted,
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = repeatMenuExpanded,
+                        onDismissRequest = { repeatMenuExpanded = false },
+                        containerColor = colors.paper,
+                    ) {
+                        REPEAT_OPTIONS.forEach { (value, label) ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = label,
+                                        color = if (repeat == value) colors.selectionText else colors.text,
+                                        fontWeight = if (repeat == value) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                },
+                                onClick = {
+                                    repeat = value
+                                    repeatMenuExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(title, body, dueMinutes) },
+                onClick = { onConfirm(title, body, dueMinutes, repeat) },
                 enabled = title.isNotBlank(),
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(

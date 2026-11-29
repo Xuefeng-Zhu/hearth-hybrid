@@ -27,12 +27,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,12 +54,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.frankzhu.hearthhybrid.core.HearthHelpers
+import com.frankzhu.hearthhybrid.data.EmailDraft
+import com.frankzhu.hearthhybrid.data.WebSearchResponse
 import com.frankzhu.hearthhybrid.ui.ChatMessage
+import com.frankzhu.hearthhybrid.ui.EmailDraftStage
+import com.frankzhu.hearthhybrid.ui.EmailDraftUiState
 import com.frankzhu.hearthhybrid.ui.HearthUiState
 import com.frankzhu.hearthhybrid.ui.components.EmberMascot
 import com.frankzhu.hearthhybrid.ui.components.EmberPose
@@ -103,6 +115,10 @@ fun ChatScreen(
     onSendMessage: (String) -> Unit,
     onToggleKeepOnDevice: (Boolean) -> Unit,
     onOpenWhySheet: (ChatMessage) -> Unit,
+    onSendEmailDraft: (draftId: String, to: String, subject: String, body: String) -> Unit = { _, _, _, _ -> },
+    onCancelEmailDraft: (draftId: String) -> Unit = {},
+    onSaveReply: (ChatMessage) -> Unit = {},
+    onOpenArtifacts: () -> Unit = {},
     pendingDraft: String? = null,
     onConsumePendingDraft: () -> Unit = {},
 ) {
@@ -377,6 +393,10 @@ fun ChatScreen(
                     ChatBubble(
                         message = msg,
                         isSending = state.isSending,
+                        defaultWebSearchProvider = state.toolsStatus?.webSearchProvider,
+                        emailDraftStates = state.emailDraftStates,
+                        isSavingReply = msg.id in state.savingReplyIds,
+                        isReplySaved = msg.id in state.savedReplyIds,
                         onWhyClick = { onOpenWhySheet(msg) },
                         onCopyClick = {
                             val clipboard = context.getSystemService(ClipboardManager::class.java)
@@ -387,6 +407,10 @@ fun ChatScreen(
                         } else {
                             null
                         },
+                        onSaveClick = { onSaveReply(msg) },
+                        onOpenArtifactsClick = onOpenArtifacts,
+                        onSendEmailDraft = onSendEmailDraft,
+                        onCancelEmailDraft = onCancelEmailDraft,
                     )
                 }
 
@@ -711,9 +735,17 @@ private fun KeepOnDeviceChip(
 private fun ChatBubble(
     message: ChatMessage,
     isSending: Boolean,
+    defaultWebSearchProvider: String?,
+    emailDraftStates: Map<String, EmailDraftUiState>,
+    isSavingReply: Boolean,
+    isReplySaved: Boolean,
     onWhyClick: () -> Unit,
     onCopyClick: () -> Unit,
     onRetryClick: (() -> Unit)?,
+    onSaveClick: () -> Unit,
+    onOpenArtifactsClick: () -> Unit,
+    onSendEmailDraft: (draftId: String, to: String, subject: String, body: String) -> Unit,
+    onCancelEmailDraft: (draftId: String) -> Unit,
 ) {
     val colors = HearthTheme.colors
 
@@ -747,8 +779,8 @@ private fun ChatBubble(
         return
     }
 
-    // Assistant reply: mascot on the left + paper card with 1dp border +
-    // subtle route badge/Why?/latency row + action icons (copy, retry, thumbs up/down) & time on right
+    // Assistant reply: mascot on the left + optional web_search block + paper card +
+    // optional EmailDraftCard(s) + subtle route badge/Why?/latency row + action icons
     val isError = message.error != null
     val cardColor = if (isError) colors.dangerBg else colors.paper
     val cardBorder = if (isError) colors.dangerBorder else colors.border
@@ -757,6 +789,22 @@ private fun ChatBubble(
     var copiedRecently by remember { mutableStateOf(false) }
     var vote by rememberSaveable(message.id) { mutableStateOf<String?>(null) }
     val timeLabel = remember(message.createdAtMillis) { formatChatTimestamp(message.createdAtMillis) }
+    val result = message.result
+
+    val maySaveReply = remember(result, message.text, isError) {
+        if (isError || result == null) {
+            false
+        } else {
+            HearthHelpers.canSaveReply(
+                route = result.routeDecision.route,
+                actualSide = result.actualSide,
+                sensitive = result.classifier.sensitive,
+                keepOnDevice = result.routeDecision.ruleId == "user_keep_on_device",
+                ruleId = result.routeDecision.ruleId,
+                text = message.text,
+            )
+        }
+    }
 
     LaunchedEffect(copiedRecently) {
         if (copiedRecently) {
@@ -780,8 +828,16 @@ private fun ChatBubble(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            // Web search block when reply used web_search
+            if (result != null && result.webSearches.isNotEmpty()) {
+                WebSearchBlock(
+                    searches = result.webSearches,
+                    defaultProvider = defaultWebSearchProvider,
+                )
+            }
+
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = cardColor,
@@ -811,8 +867,21 @@ private fun ChatBubble(
                 }
             }
 
+            // Email draft confirmation card(s) — never auto-sent
+            if (result != null && result.emailDrafts.isNotEmpty()) {
+                result.emailDrafts.forEach { emailDraft ->
+                    EmailDraftCard(
+                        draft = emailDraft,
+                        draftState = emailDraftStates[emailDraft.id] ?: EmailDraftUiState(),
+                        onSend = { to, subject, body ->
+                            onSendEmailDraft(emailDraft.id, to, subject, body)
+                        },
+                        onCancel = { onCancelEmailDraft(emailDraft.id) },
+                    )
+                }
+            }
+
             // Subtle small route badge + "Why?" + latency row above the actions
-            val result = message.result
             if (result != null) {
                 Row(
                     modifier = Modifier.padding(start = 2.dp, top = 1.dp),
@@ -844,7 +913,7 @@ private fun ChatBubble(
                 }
             }
 
-            // Message toolbar matching mobile-stop.png: copy, retry, thumbs up, thumbs down + time on right
+            // Message toolbar: copy, retry, thumbs up, thumbs down, optional Save + time on right
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -881,6 +950,20 @@ private fun ChatBubble(
                         active = vote == "down",
                         onClick = { vote = if (vote == "down") null else "down" },
                     )
+                    if (maySaveReply) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        SaveReplyActionChip(
+                            isSaving = isSavingReply,
+                            isSaved = isReplySaved,
+                            onClick = {
+                                if (isReplySaved) {
+                                    onOpenArtifactsClick()
+                                } else if (!isSavingReply) {
+                                    onSaveClick()
+                                }
+                            },
+                        )
+                    }
                 }
 
                 Text(
@@ -890,6 +973,397 @@ private fun ChatBubble(
                     modifier = Modifier.padding(end = 2.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun WebSearchBlock(
+    searches: List<WebSearchResponse>,
+    defaultProvider: String?,
+) {
+    val colors = HearthTheme.colors
+    val uriHandler = LocalUriHandler.current
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        searches.forEach { search ->
+            val provider = search.provider?.trim()?.takeIf { it.isNotEmpty() }
+                ?: defaultProvider?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "exa"
+            val safeLinks = remember(search.results) {
+                search.results.filter { HearthHelpers.isSafeHttpsUrl(it.url) }.take(5)
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Surface(
+                    color = colors.badgeCloudBg,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, colors.badgeCloudBorder),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = HearthIcons.Globe,
+                            contentDescription = null,
+                            tint = colors.badgeCloudFg,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = "Searched the web · $provider",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.badgeCloudFg,
+                        )
+                    }
+                }
+
+                if (safeLinks.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        safeLinks.forEach { item ->
+                            val cleanUrl = item.url.trim()
+                            val host = remember(cleanUrl) { HearthHelpers.extractHostLabel(cleanUrl) }
+                            val title = item.title.ifBlank { host.ifBlank { cleanUrl } }
+
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable {
+                                        if (HearthHelpers.isSafeHttpsUrl(cleanUrl)) {
+                                            runCatching { uriHandler.openUri(cleanUrl) }
+                                        }
+                                    },
+                                color = colors.paper,
+                                shape = RoundedCornerShape(9.dp),
+                                border = BorderStroke(1.dp, colors.border),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colors.text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (host.isNotBlank()) {
+                                        Text(
+                                            text = host,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Normal,
+                                            color = colors.muted,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = HearthIcons.External,
+                                        contentDescription = "Open link",
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun EmailDraftCard(
+    draft: EmailDraft,
+    draftState: EmailDraftUiState,
+    onSend: (to: String, subject: String, body: String) -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = HearthTheme.colors
+    var to by rememberSaveable(draft.id) { mutableStateOf(draft.to) }
+    var subject by rememberSaveable(draft.id) { mutableStateOf(draft.subject) }
+    var body by rememberSaveable(draft.id) { mutableStateOf(draft.body) }
+
+    val stage = draftState.stage
+    val inputsEnabled = stage == EmailDraftStage.PENDING || stage == EmailDraftStage.FAILED
+    val showFooterActions = stage != EmailDraftStage.SENT && stage != EmailDraftStage.CANCELLED
+
+    val (badgeText, badgeBg, badgeFg, badgeBorder) = when (stage) {
+        EmailDraftStage.SENT ->
+            Quadruple("Sent", colors.badgeDeviceBg, colors.badgeDeviceFg, colors.badgeDeviceBorder)
+        EmailDraftStage.CANCELLED ->
+            Quadruple("Cancelled", colors.badgeOfflineBg, colors.badgeOfflineFg, colors.badgeOfflineBorder)
+        EmailDraftStage.FAILED ->
+            Quadruple("Not sent", colors.dangerBg, colors.dangerFg, colors.dangerBorder)
+        EmailDraftStage.SENDING ->
+            Quadruple("Sending…", colors.badgeCloudBg, colors.badgeCloudFg, colors.badgeCloudBorder)
+        EmailDraftStage.PENDING ->
+            Quadruple("Confirm to send", colors.badgeRedactedBg, colors.badgeRedactedFg, colors.badgeRedactedBorder)
+    }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = colors.focus,
+        unfocusedBorderColor = colors.fieldEdge,
+        disabledBorderColor = colors.border,
+        focusedLabelColor = colors.accent,
+        unfocusedLabelColor = colors.muted,
+        disabledLabelColor = colors.muted,
+        cursorColor = colors.accent,
+        focusedContainerColor = colors.fieldSurface,
+        unfocusedContainerColor = colors.fieldSurface,
+        disabledContainerColor = colors.panelMuted,
+        focusedTextColor = colors.text,
+        unfocusedTextColor = colors.text,
+        disabledTextColor = colors.secondaryText,
+    )
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = colors.paper,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, colors.border),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(
+                        modifier = Modifier.size(28.dp),
+                        color = colors.accentLight,
+                        shape = RoundedCornerShape(7.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = HearthIcons.Mail,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Email draft",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.text,
+                    )
+                }
+
+                Surface(
+                    color = badgeBg,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, badgeBorder),
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = badgeFg,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = to,
+                onValueChange = { to = it },
+                enabled = inputsEnabled,
+                label = { Text("To") },
+                placeholder = { Text("recipient@example.com", color = colors.muted) },
+                singleLine = true,
+                shape = RoundedCornerShape(8.dp),
+                colors = fieldColors,
+                textStyle = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            OutlinedTextField(
+                value = subject,
+                onValueChange = { subject = it },
+                enabled = inputsEnabled,
+                label = { Text("Subject") },
+                placeholder = { Text("Subject", color = colors.muted) },
+                singleLine = true,
+                shape = RoundedCornerShape(8.dp),
+                colors = fieldColors,
+                textStyle = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            OutlinedTextField(
+                value = body,
+                onValueChange = { body = it },
+                enabled = inputsEnabled,
+                label = { Text("Message") },
+                placeholder = { Text("Write your message…", color = colors.muted) },
+                minLines = 3,
+                maxLines = 8,
+                shape = RoundedCornerShape(8.dp),
+                colors = fieldColors,
+                textStyle = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (!draftState.statusMessage.isNullOrBlank()) {
+                val msgBg = when {
+                    draftState.isError -> colors.dangerBg
+                    stage == EmailDraftStage.SENT -> colors.badgeDeviceBg
+                    else -> colors.panelMuted
+                }
+                val msgFg = when {
+                    draftState.isError -> colors.dangerFg
+                    stage == EmailDraftStage.SENT -> colors.badgeDeviceFg
+                    else -> colors.secondaryText
+                }
+                val msgBorder = when {
+                    draftState.isError -> colors.dangerBorder
+                    stage == EmailDraftStage.SENT -> colors.badgeDeviceBorder
+                    else -> colors.border
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = msgBg,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, msgBorder),
+                ) {
+                    Text(
+                        text = draftState.statusMessage,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = msgFg,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    )
+                }
+            }
+
+            if (showFooterActions) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = onCancel,
+                        enabled = stage != EmailDraftStage.SENDING,
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.muted,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = { onSend(to, subject, body) },
+                        enabled = stage != EmailDraftStage.SENDING,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accentFill,
+                            contentColor = colors.onSolid,
+                        ),
+                    ) {
+                        if (stage == EmailDraftStage.SENDING) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.onSolid,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = HearthIcons.SendUp,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (stage == EmailDraftStage.SENDING) "Sending…" else "Send",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class Quadruple<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D,
+)
+
+@Composable
+private fun SaveReplyActionChip(
+    isSaving: Boolean,
+    isSaved: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = HearthTheme.colors
+    Surface(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = !isSaving, onClick = onClick),
+        color = if (isSaved) colors.accentLight else colors.paper,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isSaved) colors.focus else colors.controlBorder,
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (isSaving) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(12.dp),
+                    strokeWidth = 1.6.dp,
+                    color = colors.accent,
+                )
+            } else {
+                Icon(
+                    imageVector = if (isSaved) HearthIcons.Check else HearthIcons.Bookmark,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+            Text(
+                text = when {
+                    isSaving -> "Saving…"
+                    isSaved -> "Saved"
+                    else -> "Save"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isSaved) colors.selectionText else colors.actionText,
+            )
         }
     }
 }

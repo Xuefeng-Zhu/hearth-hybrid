@@ -8,10 +8,18 @@ import com.frankzhu.hearthhybrid.ai.OnDeviceDownloadEvent
 import com.frankzhu.hearthhybrid.ai.OnDeviceStatus
 import com.frankzhu.hearthhybrid.assistant.AssistantResult
 import com.frankzhu.hearthhybrid.core.ActualSide
+import com.frankzhu.hearthhybrid.core.HearthHelpers
+import com.frankzhu.hearthhybrid.data.Artifact
+import com.frankzhu.hearthhybrid.data.InboxMessageDetail
+import com.frankzhu.hearthhybrid.data.InboxMessageSummary
 import com.frankzhu.hearthhybrid.data.MemoryNote
 import com.frankzhu.hearthhybrid.data.Reminder
 import com.frankzhu.hearthhybrid.data.RouteLogStats
+import com.frankzhu.hearthhybrid.data.Skill
+import com.frankzhu.hearthhybrid.data.SpriteHttpException
 import com.frankzhu.hearthhybrid.data.TimelineEvent
+import com.frankzhu.hearthhybrid.data.ToolsStatus
+import com.frankzhu.hearthhybrid.data.WeatherResponse
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +27,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.Instant
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -29,6 +38,27 @@ data class ChatMessage(
     val result: AssistantResult? = null,
     val error: String? = null,
     val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+enum class EmailDraftStage {
+    PENDING,
+    SENDING,
+    SENT,
+    FAILED,
+    CANCELLED,
+}
+
+data class EmailDraftUiState(
+    val stage: EmailDraftStage = EmailDraftStage.PENDING,
+    val statusMessage: String? = null,
+    val isError: Boolean = false,
+)
+
+data class HearthSnackbarMessage(
+    val id: String = UUID.randomUUID().toString(),
+    val message: String,
+    val undoCheckpointId: String? = null,
+    val relatedMessageId: String? = null,
 )
 
 data class DerivedRoutingSummary(
@@ -71,6 +101,29 @@ data class HearthUiState(
     val isLoadingSprite: Boolean = false,
     val spriteError: String? = null,
     val reminderPrep: ReminderPrepState? = null,
+    val toolsStatus: ToolsStatus? = null,
+    val weather: WeatherResponse? = null,
+    val weatherLocationLabel: String = HearthHelpers.DEFAULT_WEATHER_LABEL,
+    val isLoadingWeather: Boolean = false,
+    val weatherError: String? = null,
+    val inboxAddress: String? = null,
+    val inboxMessages: List<InboxMessageSummary> = emptyList(),
+    val inboxDetails: Map<String, InboxMessageDetail> = emptyMap(),
+    val selectedInboxMessageId: String? = null,
+    val isLoadingInbox: Boolean = false,
+    val isLoadingInboxDetail: Boolean = false,
+    val inboxDisabled: Boolean = false,
+    val inboxError: String? = null,
+    val skills: List<Skill> = emptyList(),
+    val isLoadingSkills: Boolean = false,
+    val skillsError: String? = null,
+    val artifacts: List<Artifact> = emptyList(),
+    val isLoadingArtifacts: Boolean = false,
+    val artifactsError: String? = null,
+    val emailDraftStates: Map<String, EmailDraftUiState> = emptyMap(),
+    val savingReplyIds: Set<String> = emptySet(),
+    val savedReplyIds: Set<String> = emptySet(),
+    val snackbarMessage: HearthSnackbarMessage? = null,
 ) {
     val allContextNotes: List<MemoryNote>
         get() = privateNotes + syncedNotes
@@ -140,6 +193,9 @@ class HearthViewModel(
         viewModelScope.launch {
             app.networkMonitor.isOnline.collect { online ->
                 _uiState.update { it.copy(isOnline = online) }
+                if (online) {
+                    refreshToolsStatusQuietly()
+                }
             }
         }
         refreshOnDeviceStatus()
@@ -195,7 +251,7 @@ class HearthViewModel(
                     is OnDeviceDownloadEvent.InProgress -> {
                         val label = event.bytesDownloaded?.let { bytes ->
                             val mb = bytes / (1024.0 * 1024.0)
-                            String.format("Downloading (%.1f MB)…", mb)
+                            String.format(Locale.US, "Downloading (%.1f MB)…", mb)
                         } ?: "Downloading…"
                         _uiState.update {
                             it.copy(
@@ -229,6 +285,18 @@ class HearthViewModel(
     }
 
     fun sendMessage(rawPrompt: String) {
+        sendMessage(
+            rawPrompt = rawPrompt,
+            initialRedactionMapping = emptyMap(),
+            forceSensitive = false,
+        )
+    }
+
+    fun sendMessage(
+        rawPrompt: String,
+        initialRedactionMapping: Map<String, String>,
+        forceSensitive: Boolean,
+    ) {
         val prompt = rawPrompt.trim()
         if (prompt.isEmpty() || _uiState.value.isSending) return
 
@@ -251,6 +319,8 @@ class HearthViewModel(
                     keepOnDevice = snapshot.keepOnDevice,
                     online = onlineNow,
                     contextNotes = snapshot.allContextNotes,
+                    initialRedactionMapping = initialRedactionMapping,
+                    forceSensitive = forceSensitive,
                 )
                 val replyMsg = ChatMessage(
                     isUser = false,
@@ -262,6 +332,7 @@ class HearthViewModel(
                         messages = it.messages + replyMsg,
                         isSending = false,
                         localSessionResults = it.localSessionResults + result,
+                        toolsStatus = app.spriteClient.toolsStatus ?: it.toolsStatus,
                     )
                 }
                 if (onlineNow) {
@@ -280,6 +351,249 @@ class HearthViewModel(
                         isSending = false,
                     )
                 }
+            }
+        }
+    }
+
+    /**
+     * Explicitly sends an email draft ONLY when the user taps Send on an EmailDraftCard.
+     * Never auto-sends.
+     */
+    fun sendEmailDraft(
+        draftId: String,
+        to: String,
+        subject: String,
+        body: String,
+    ) {
+        val cleanTo = to.trim()
+        val cleanSubject = subject.trim()
+        val cleanBody = body.trim()
+
+        if (cleanTo.isEmpty() || cleanSubject.isEmpty() || cleanBody.isEmpty()) {
+            _uiState.update { state ->
+                state.copy(
+                    emailDraftStates = state.emailDraftStates + (
+                        draftId to EmailDraftUiState(
+                            stage = EmailDraftStage.FAILED,
+                            statusMessage = "Recipient, subject, and message body are required.",
+                            isError = true,
+                        )
+                    )
+                )
+            }
+            return
+        }
+
+        val currentStage = _uiState.value.emailDraftStates[draftId]?.stage
+        if (currentStage == EmailDraftStage.SENDING || currentStage == EmailDraftStage.SENT) {
+            return
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                emailDraftStates = state.emailDraftStates + (
+                    draftId to EmailDraftUiState(
+                        stage = EmailDraftStage.SENDING,
+                        statusMessage = "Sending email…",
+                        isError = false,
+                    )
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                val res = app.spriteClient.sendEmail(
+                    to = cleanTo,
+                    subject = cleanSubject,
+                    text = cleanBody,
+                )
+                if (res.sent) {
+                    val recipient = res.to.ifBlank { cleanTo }
+                    _uiState.update { state ->
+                        state.copy(
+                            emailDraftStates = state.emailDraftStates + (
+                                draftId to EmailDraftUiState(
+                                    stage = EmailDraftStage.SENT,
+                                    statusMessage = "Sent to $recipient.",
+                                    isError = false,
+                                )
+                            )
+                        )
+                    }
+                    refreshTimelineQuietly()
+                } else {
+                    _uiState.update { state ->
+                        state.copy(
+                            emailDraftStates = state.emailDraftStates + (
+                                draftId to EmailDraftUiState(
+                                    stage = EmailDraftStage.FAILED,
+                                    statusMessage = "Failed to send email.",
+                                    isError = true,
+                                )
+                            )
+                        )
+                    }
+                }
+            } catch (err: SpriteHttpException) {
+                val friendly = if (err.statusCode == 403) {
+                    "Email is turned off on this server"
+                } else {
+                    err.detail.ifBlank { err.message ?: "Failed to send email." }
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        emailDraftStates = state.emailDraftStates + (
+                            draftId to EmailDraftUiState(
+                                stage = EmailDraftStage.FAILED,
+                                statusMessage = friendly,
+                                isError = true,
+                            )
+                        )
+                    )
+                }
+            } catch (t: Throwable) {
+                _uiState.update { state ->
+                    state.copy(
+                        emailDraftStates = state.emailDraftStates + (
+                            draftId to EmailDraftUiState(
+                                stage = EmailDraftStage.FAILED,
+                                statusMessage = t.message ?: "Failed to send email.",
+                                isError = true,
+                            )
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelEmailDraft(draftId: String) {
+        _uiState.update { state ->
+            state.copy(
+                emailDraftStates = state.emailDraftStates + (
+                    draftId to EmailDraftUiState(
+                        stage = EmailDraftStage.CANCELLED,
+                        statusMessage = "Draft cancelled — nothing was sent.",
+                        isError = false,
+                    )
+                )
+            )
+        }
+    }
+
+    /**
+     * Saves an assistant reply as a Sprite Artifact strictly when HearthHelpers permits
+     * (cloud/hybrid, non-private, non-redacted). Emits a Snackbar with timeline Undo.
+     */
+    fun saveReplyAsArtifact(message: ChatMessage) {
+        val res = message.result ?: return
+        val maySave = HearthHelpers.canSaveReply(
+            route = res.routeDecision.route,
+            actualSide = res.actualSide,
+            sensitive = res.classifier.sensitive,
+            keepOnDevice = res.routeDecision.ruleId == "user_keep_on_device",
+            ruleId = res.routeDecision.ruleId,
+            text = message.text,
+        )
+        if (!maySave) return
+
+        val snapshot = _uiState.value
+        if (message.id in snapshot.savingReplyIds || message.id in snapshot.savedReplyIds) return
+
+        _uiState.update { it.copy(savingReplyIds = it.savingReplyIds + message.id) }
+
+        viewModelScope.launch {
+            try {
+                val title = HearthHelpers.inferArtifactTitle(message.text)
+                val kind = HearthHelpers.inferArtifactKind(message.text)
+                val created = app.spriteClient.createArtifact(
+                    title = title,
+                    kind = kind,
+                    content = message.text,
+                )
+                val latestArtifacts = runCatching { app.spriteClient.artifacts() }.getOrNull()
+                val latestTimeline = runCatching { app.spriteClient.listTimeline() }.getOrNull()
+                val resolvedCheckpointId = created.checkpointId
+                    ?: latestTimeline?.firstOrNull {
+                        !it.undone &&
+                            created.artifact.id.isNotBlank() &&
+                            it.entityId == created.artifact.id
+                    }?.id
+
+                val truncatedTitle = if (title.length > 38) "${title.take(38)}…" else title
+                _uiState.update { state ->
+                    state.copy(
+                        savingReplyIds = state.savingReplyIds - message.id,
+                        savedReplyIds = state.savedReplyIds + message.id,
+                        artifacts = latestArtifacts ?: (listOf(created.artifact) + state.artifacts),
+                        timelineEvents = latestTimeline ?: state.timelineEvents,
+                        snackbarMessage = HearthSnackbarMessage(
+                            message = "Saved \"$truncatedTitle\" to Artifacts",
+                            undoCheckpointId = resolvedCheckpointId,
+                            relatedMessageId = message.id,
+                        ),
+                    )
+                }
+            } catch (err: SpriteHttpException) {
+                val detail = err.detail.ifBlank { err.message ?: "Sprite unavailable" }
+                _uiState.update { state ->
+                    state.copy(
+                        savingReplyIds = state.savingReplyIds - message.id,
+                        snackbarMessage = HearthSnackbarMessage(
+                            message = "Could not save artifact: $detail",
+                        ),
+                    )
+                }
+            } catch (t: Throwable) {
+                _uiState.update { state ->
+                    state.copy(
+                        savingReplyIds = state.savingReplyIds - message.id,
+                        snackbarMessage = HearthSnackbarMessage(
+                            message = "Could not save artifact: ${t.message ?: "offline"}",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun undoSnackbarAction(
+        checkpointId: String,
+        relatedMessageId: String? = null,
+    ) {
+        viewModelScope.launch {
+            try {
+                app.spriteClient.undoCheckpoint(checkpointId)
+                _uiState.update { state ->
+                    state.copy(
+                        savedReplyIds = if (relatedMessageId != null) {
+                            state.savedReplyIds - relatedMessageId
+                        } else {
+                            state.savedReplyIds
+                        },
+                        snackbarMessage = HearthSnackbarMessage(message = "Change undone"),
+                    )
+                }
+                refreshSpriteData()
+            } catch (t: Throwable) {
+                _uiState.update { state ->
+                    state.copy(
+                        snackbarMessage = HearthSnackbarMessage(
+                            message = "Could not undo: ${t.message ?: "error"}",
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun consumeSnackbarMessage(id: String) {
+        _uiState.update { state ->
+            if (state.snackbarMessage?.id == id) {
+                state.copy(snackbarMessage = null)
+            } else {
+                state
             }
         }
     }
@@ -313,6 +627,216 @@ class HearthViewModel(
                     it.copy(
                         isLoadingSprite = false,
                         spriteError = "Sprite unavailable (${app.spriteClient.baseUrl}): ${t.message ?: "offline"}",
+                    )
+                }
+            }
+        }
+        refreshToolsStatusQuietly()
+        refreshWeather()
+        refreshInbox()
+        refreshSkills()
+        refreshArtifacts()
+    }
+
+    fun refreshWeather() {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isLoadingWeather = true,
+                    weatherError = null,
+                )
+            }
+            try {
+                val data = app.spriteClient.weather(
+                    lat = HearthHelpers.DEFAULT_WEATHER_LAT,
+                    lon = HearthHelpers.DEFAULT_WEATHER_LON,
+                )
+                _uiState.update {
+                    it.copy(
+                        weather = data,
+                        weatherLocationLabel = HearthHelpers.DEFAULT_WEATHER_LABEL,
+                        isLoadingWeather = false,
+                        weatherError = null,
+                    )
+                }
+            } catch (err: SpriteHttpException) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingWeather = false,
+                        weatherError = err.detail.ifBlank { err.message ?: "Forecast unavailable." },
+                    )
+                }
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingWeather = false,
+                        weatherError = t.message ?: "Forecast unavailable.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshInbox() {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isLoadingInbox = true,
+                    inboxError = null,
+                )
+            }
+            try {
+                val data = app.spriteClient.inbox()
+                val currentSelected = _uiState.value.selectedInboxMessageId
+                val validSelected = currentSelected?.takeIf { sel ->
+                    data.messages.any { it.id == sel }
+                }
+                _uiState.update {
+                    it.copy(
+                        inboxAddress = data.address,
+                        inboxMessages = data.messages,
+                        selectedInboxMessageId = validSelected,
+                        isLoadingInbox = false,
+                        inboxDisabled = false,
+                        inboxError = null,
+                    )
+                }
+                if (validSelected != null && validSelected !in _uiState.value.inboxDetails) {
+                    fetchInboxDetail(validSelected)
+                }
+            } catch (err: SpriteHttpException) {
+                val isDisabled = err.statusCode == 403
+                _uiState.update {
+                    it.copy(
+                        isLoadingInbox = false,
+                        inboxDisabled = isDisabled,
+                        inboxError = if (isDisabled) {
+                            "Email is turned off on this server"
+                        } else {
+                            err.detail.ifBlank { err.message ?: "Could not load inbox." }
+                        },
+                    )
+                }
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingInbox = false,
+                        inboxError = t.message ?: "Could not load inbox.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectInboxMessage(id: String?) {
+        _uiState.update { it.copy(selectedInboxMessageId = id) }
+        if (id != null && id !in _uiState.value.inboxDetails) {
+            viewModelScope.launch {
+                fetchInboxDetail(id)
+            }
+        }
+    }
+
+    private suspend fun fetchInboxDetail(id: String): InboxMessageDetail? {
+        _uiState.update { it.copy(isLoadingInboxDetail = true) }
+        return try {
+            val detail = app.spriteClient.inboxMessage(id)
+            _uiState.update { state ->
+                state.copy(
+                    inboxDetails = state.inboxDetails + (id to detail),
+                    isLoadingInboxDetail = false,
+                )
+            }
+            detail
+        } catch (_: Throwable) {
+            _uiState.update { it.copy(isLoadingInboxDetail = false) }
+            null
+        }
+    }
+
+    /**
+     * Builds a locally-redacted prompt for an inbox message and sends it via [sendMessage].
+     */
+    fun askAboutInboxMessage(summary: InboxMessageSummary) {
+        if (_uiState.value.isSending) return
+        viewModelScope.launch {
+            val cached = _uiState.value.inboxDetails[summary.id]
+            val detail = if (cached == null && summary.id.isNotBlank() && _uiState.value.isOnline) {
+                fetchInboxDetail(summary.id)
+            } else {
+                cached
+            }
+            val from = detail?.from?.ifBlank { summary.from } ?: summary.from
+            val subject = detail?.subject?.ifBlank { summary.subject } ?: summary.subject
+            val body = detail?.text?.ifBlank { summary.preview } ?: summary.preview
+
+            val redacted = HearthHelpers.buildRedactedEmailPrompt(
+                from = from,
+                subject = subject,
+                bodyOrPreview = body,
+            )
+            sendMessage(
+                rawPrompt = redacted.prompt,
+                initialRedactionMapping = redacted.mapping,
+                forceSensitive = true,
+            )
+        }
+    }
+
+    fun refreshSkills() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingSkills = true, skillsError = null) }
+            try {
+                val list = app.spriteClient.skills()
+                _uiState.update {
+                    it.copy(
+                        skills = list,
+                        isLoadingSkills = false,
+                        skillsError = null,
+                    )
+                }
+            } catch (err: SpriteHttpException) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingSkills = false,
+                        skillsError = err.detail.ifBlank { err.message ?: "Could not load skills." },
+                    )
+                }
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingSkills = false,
+                        skillsError = t.message ?: "Could not load skills.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshArtifacts() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingArtifacts = true, artifactsError = null) }
+            try {
+                val list = app.spriteClient.artifacts()
+                _uiState.update {
+                    it.copy(
+                        artifacts = list,
+                        isLoadingArtifacts = false,
+                        artifactsError = null,
+                    )
+                }
+            } catch (err: SpriteHttpException) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingArtifacts = false,
+                        artifactsError = err.detail.ifBlank { err.message ?: "Could not load artifacts." },
+                    )
+                }
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingArtifacts = false,
+                        artifactsError = t.message ?: "Could not load artifacts.",
                     )
                 }
             }
@@ -367,6 +891,7 @@ class HearthViewModel(
         title: String,
         body: String,
         dueInMinutes: Long,
+        repeat: String = "none",
     ) {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return
@@ -378,6 +903,7 @@ class HearthViewModel(
                     title = cleanTitle,
                     body = body.trim(),
                     dueAtIso = dueAtIso,
+                    repeat = repeat,
                 )
                 refreshSpriteData()
             } catch (t: Throwable) {
@@ -437,6 +963,28 @@ class HearthViewModel(
                 _uiState.update {
                     it.copy(spriteError = "Undo failed: ${t.message}")
                 }
+            }
+        }
+    }
+
+    private fun refreshToolsStatusQuietly() {
+        viewModelScope.launch {
+            try {
+                val status = app.spriteClient.getToolsStatus(refresh = false)
+                _uiState.update { it.copy(toolsStatus = status) }
+            } catch (_: Throwable) {
+                // Ignore background refresh failures
+            }
+        }
+    }
+
+    private fun refreshTimelineQuietly() {
+        viewModelScope.launch {
+            try {
+                val timeline = app.spriteClient.listTimeline()
+                _uiState.update { it.copy(timelineEvents = timeline) }
+            } catch (_: Throwable) {
+                // Ignore background refresh failures
             }
         }
     }

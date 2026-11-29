@@ -46,6 +46,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.frankzhu.hearthhybrid.ai.OnDeviceStatus
+import com.frankzhu.hearthhybrid.core.HearthHelpers
+import com.frankzhu.hearthhybrid.data.InboxMessageSummary
 import com.frankzhu.hearthhybrid.ui.HearthUiState
 import com.frankzhu.hearthhybrid.ui.components.EmberMascot
 import com.frankzhu.hearthhybrid.ui.components.EmberPose
@@ -57,17 +59,22 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun HomeScreen(
     state: HearthUiState,
     onOpenChat: (prefillPrompt: String?) -> Unit,
+    onOpenInbox: (messageId: String?) -> Unit = {},
+    onAskAboutInboxMessage: (InboxMessageSummary) -> Unit = {},
     onOpenReminders: () -> Unit,
     onOpenMemory: () -> Unit,
     onOpenTimeline: () -> Unit,
     onDownloadNano: () -> Unit,
     onRefreshNano: () -> Unit,
     onRefreshData: () -> Unit,
+    onRefreshWeather: () -> Unit = onRefreshData,
+    onRefreshInbox: () -> Unit = onRefreshData,
 ) {
     val colors = HearthTheme.colors
     val todayHeading = remember {
@@ -168,6 +175,7 @@ fun HomeScreen(
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         state.reminders.take(4).forEach { reminder ->
+                            val repeatLabel = HearthHelpers.formatRepeatLabel(reminder.repeat)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -192,6 +200,14 @@ fun HomeScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
+                                if (repeatLabel.isNotBlank()) {
+                                    Text(
+                                        text = repeatLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.accent,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -199,7 +215,275 @@ fun HomeScreen(
             }
         }
 
-        // 2. Memory card (count + latest notes)
+        // 2. Weather card (default Redmond 47.68,-122.15, WMO text from HearthHelpers)
+        item(key = "card_weather") {
+            val weather = state.weather
+            val current = weather?.current
+            val iconName = HearthHelpers.wmoCodeToIconName(current?.weatherCode)
+            val weatherIcon = HearthIcons.forName(iconName)
+
+            HearthHomeCard(
+                icon = weatherIcon,
+                title = "Weather",
+                primaryFooterLabel = "Refresh forecast",
+                onPrimaryFooterClick = onRefreshWeather,
+                secondaryFooterLabel = "Ask about this",
+                onSecondaryFooterClick = {
+                    onOpenChat("What should we wear and plan around today's weather?")
+                },
+                onRefreshClick = onRefreshWeather,
+            ) {
+                when {
+                    !state.isOnline && weather == null -> {
+                        Text(
+                            text = "Connect Sprite backend to load local weather.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.muted,
+                        )
+                    }
+
+                    state.isLoadingWeather && weather == null -> {
+                        Text(
+                            text = "Checking local forecast…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.muted,
+                        )
+                    }
+
+                    state.weatherError != null && weather == null -> {
+                        Text(
+                            text = state.weatherError,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.muted,
+                        )
+                    }
+
+                    current != null && weather != null -> {
+                        Text(
+                            text = state.weatherLocationLabel.ifBlank { HearthHelpers.DEFAULT_WEATHER_LABEL },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.muted,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        val tempText = current.temperature?.let { "${it.roundToInt()}${weather.tempUnit}" } ?: "—"
+                        val condText = HearthHelpers.wmoCodeToText(current.weatherCode)
+                        val windText = current.windSpeed?.let { "Wind ${it.roundToInt()} ${weather.windUnit}" }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column {
+                                Text(
+                                    text = tempText,
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 32.sp,
+                                    lineHeight = 34.sp,
+                                    letterSpacing = (-0.8).sp,
+                                    color = colors.text,
+                                )
+                                Text(
+                                    text = condText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.secondaryText,
+                                )
+                            }
+
+                            Column(horizontalAlignment = Alignment.End) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = weatherIcon,
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = condText,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.text,
+                                    )
+                                }
+                                if (!windText.isNullOrBlank()) {
+                                    Text(
+                                        text = windText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Normal,
+                                        color = colors.muted,
+                                    )
+                                }
+                            }
+                        }
+
+                        val forecastDays = weather.daily.take(3)
+                        if (forecastDays.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            forecastDays.forEachIndexed { idx, day ->
+                                if (idx > 0) {
+                                    HorizontalDivider(thickness = 1.dp, color = colors.border)
+                                }
+                                val dayLabel = formatForecastDayLabel(day.date, idx)
+                                val dayCond = HearthHelpers.wmoCodeToText(day.weatherCode)
+                                val hiLo = if (day.tempMax != null && day.tempMin != null) {
+                                    "${day.tempMax.roundToInt()}° / ${day.tempMin.roundToInt()}°"
+                                } else {
+                                    ""
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = dayLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colors.muted,
+                                        modifier = Modifier.width(56.dp),
+                                    )
+                                    Text(
+                                        text = dayCond,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.secondaryText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (hiLo.isNotBlank()) {
+                                        Text(
+                                            text = hiLo,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.text,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        Text(
+                            text = "Weather forecast unavailable right now.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.muted,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. Inbox card (latest 3)
+        item(key = "card_inbox") {
+            HearthHomeCard(
+                icon = HearthIcons.Inbox,
+                title = "Inbox",
+                primaryFooterLabel = "Open Inbox",
+                onPrimaryFooterClick = { onOpenInbox(null) },
+                secondaryFooterLabel = "Ask about this",
+                onSecondaryFooterClick = {
+                    val latest = state.inboxMessages.firstOrNull()
+                    if (latest != null) {
+                        onAskAboutInboxMessage(latest)
+                    } else {
+                        onOpenInbox(null)
+                    }
+                },
+                onRefreshClick = onRefreshInbox,
+            ) {
+                when {
+                    !state.isOnline && state.inboxMessages.isEmpty() -> {
+                        Text(
+                            text = "Connect Sprite backend to check household mail.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.muted,
+                        )
+                    }
+
+                    state.inboxDisabled -> {
+                        Text(
+                            text = "Email is turned off on this server",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.muted,
+                        )
+                    }
+
+                    state.isLoadingInbox && state.inboxMessages.isEmpty() -> {
+                        Text(
+                            text = "Checking household inbox…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.muted,
+                        )
+                    }
+
+                    state.inboxError != null && state.inboxMessages.isEmpty() -> {
+                        Text(
+                            text = state.inboxError,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.muted,
+                        )
+                    }
+
+                    state.inboxMessages.isEmpty() -> {
+                        Text(
+                            text = "Inbox is calm — no messages yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.muted,
+                        )
+                    }
+
+                    else -> {
+                        HearthMetricRow(
+                            value = "${state.inboxMessages.size}",
+                            unit = if (state.inboxMessages.size == 1) "message" else "messages",
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            state.inboxMessages.take(3).forEach { msg ->
+                                val sender = formatSenderName(msg.from)
+                                val subj = msg.subject.ifBlank { "(No subject)" }
+                                val rel = HearthHelpers.formatRelativeTime(msg.timestamp).ifBlank { "Mail" }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { onOpenInbox(msg.id) }
+                                        .padding(vertical = 3.dp),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = rel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Normal,
+                                        color = colors.muted,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                    Text(
+                                        text = "$sender: $subj",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.text,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Memory card (count + latest notes)
         item(key = "card_memory") {
             HearthHomeCard(
                 icon = HearthIcons.Book,
@@ -282,7 +566,7 @@ fun HomeScreen(
             }
         }
 
-        // 3. Routing card (on-device vs cloud vs redacted counts + Nano status)
+        // 5. Routing card (on-device vs cloud vs redacted counts + Nano status)
         item(key = "card_routing") {
             val nanoLabel = when (state.onDeviceStatus) {
                 OnDeviceStatus.AVAILABLE -> "Ready on device"
@@ -301,7 +585,7 @@ fun HomeScreen(
             HearthHomeCard(
                 icon = HearthIcons.Route,
                 title = "Routing",
-                primaryFooterLabel = "Open Timeline",
+                primaryFooterLabel = "Open Activity",
                 onPrimaryFooterClick = onOpenTimeline,
                 secondaryFooterLabel = "Ask about this",
                 onSecondaryFooterClick = {
@@ -377,7 +661,7 @@ fun HomeScreen(
             }
         }
 
-        // 4. Ask Ember shortcut card that opens Chat
+        // 6. Ask Ember shortcut card that opens Chat
         item(key = "card_ask_ember") {
             HearthHomeCard(
                 icon = HearthIcons.Sparkle,
@@ -694,6 +978,16 @@ private fun HomeDetailRow(
                 color = colors.text,
             )
         }
+    }
+}
+
+private fun formatForecastDayLabel(dateStr: String, index: Int): String {
+    if (index == 0) return "Today"
+    if (dateStr.isBlank()) return ""
+    return try {
+        LocalDate.parse(dateStr).format(DateTimeFormatter.ofPattern("EEE", Locale.getDefault()))
+    } catch (_: Throwable) {
+        dateStr.take(10)
     }
 }
 
