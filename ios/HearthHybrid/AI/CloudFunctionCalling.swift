@@ -178,7 +178,7 @@ enum CloudFunctionCalling {
             }
 
             response = try await chat.sendMessage([
-                ModelContent(role: "function", parts: responseParts),
+                ModelContent(role: "user", parts: responseParts),
             ])
         }
 
