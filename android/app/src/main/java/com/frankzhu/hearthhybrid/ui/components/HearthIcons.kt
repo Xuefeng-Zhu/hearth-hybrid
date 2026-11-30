@@ -409,6 +409,17 @@ object HearthIcons {
         }
     }
 
+    val Menu: ImageVector by lazy {
+        lineIcon("HearthMenu") {
+            moveTo(4f, 6f)
+            horizontalLineTo(20f)
+            moveTo(4f, 12f)
+            horizontalLineTo(20f)
+            moveTo(4f, 18f)
+            horizontalLineTo(20f)
+        }
+    }
+
     val Close: ImageVector by lazy {
         lineIcon("HearthClose") {
             moveTo(18f, 6f)
