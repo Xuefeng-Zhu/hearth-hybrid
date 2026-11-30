@@ -84,7 +84,7 @@ struct WhySheetView: View {
                     if let redacted = details.redactedPrompt {
                         let mapping = details.redactionMapping ?? [:]
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Redacted Prompt Sent to Cloud")
+                            Text(details.ranOn == .cloud ? "Redacted Prompt Sent to Cloud" : "Redacted Prompt")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(EmberTheme.badgeRedactedFG)
 
@@ -101,7 +101,7 @@ struct WhySheetView: View {
                                 )
 
                             if !mapping.isEmpty {
-                                Text("Placeholders Restored Locally (\(mapping.count))")
+                                Text("Local Placeholder Mapping (\(mapping.count))")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(EmberTheme.badgeRedactedFG)
                                     .padding(.top, 2)

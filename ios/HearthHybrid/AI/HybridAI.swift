@@ -83,6 +83,7 @@ public enum OnDeviceAvailabilityStatus: Equatable, Sendable {
 public enum HybridAIError: Error, LocalizedError, Sendable {
     case firebaseNotConfigured
     case emptyResponse
+    case unreportedInferenceSide
 
     public var errorDescription: String? {
         switch self {
@@ -90,6 +91,8 @@ public enum HybridAIError: Error, LocalizedError, Sendable {
             return "Firebase is not configured. Drop GoogleService-Info.plist into ios/HearthHybrid/ and rebuild in Xcode."
         case .emptyResponse:
             return "The model returned an empty response."
+        case .unreportedInferenceSide:
+            return "Firebase AI Logic did not report where this response ran."
         }
     }
 }
@@ -237,13 +240,7 @@ public final class FirebaseHybridAI: HybridAIProviding, CloudToolCapableAI {
             return AIGenerationOutput(text: trimmed, ranOn: .cloud)
         }
 
-        // Preserve the UI's best-effort side when metadata is absent. Sync requires a confirmed side.
-        let favorsAvailableDevice = role == .hybrid
-            ? await checkOnDeviceAvailability().isAvailable
-            : false
-        return AIGenerationOutput(
-            text: trimmed, ranOn: favorsAvailableDevice ? .device : .cloud, executionConfirmed: false
-        )
+        throw HybridAIError.unreportedInferenceSide
     }
 
     func generateCloudWithTools(

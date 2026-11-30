@@ -90,11 +90,33 @@ function resolveMode(routeKey, fallbackMode) {
   return fallbackMode;
 }
 
+function getPromptApiProvider() {
+  const provider = typeof window === 'undefined' ? undefined : window.LanguageModel;
+  return typeof provider?.availability === 'function' && typeof provider?.create === 'function'
+    ? provider
+    : null;
+}
+
+export function createOnDeviceOnlyModel(ai, systemPrompt) {
+  // The Firebase web SDK can dispatch to the cloud when no Prompt API adapter exists,
+  // even when asked for ONLY_ON_DEVICE.
+  if (!getPromptApiProvider()) return null;
+  return getGenerativeModel(ai, {
+    mode: InferenceMode.ONLY_ON_DEVICE,
+    onDeviceParams: {
+      createOptions: {
+        initialPrompts: [{ role: 'system', content: systemPrompt }],
+      },
+    },
+  });
+}
+
 let cachedContext = null;
 
 /**
- * Initialize Firebase App, App Check, AI Logic, and the 4 hybrid model instances:
+ * Initialize Firebase App, App Check, and AI Logic model instances:
  * classifier (ONLY_ON_DEVICE), local (ONLY_ON_DEVICE), hybrid (PREFER_ON_DEVICE), cloud (PREFER_IN_CLOUD).
+ * The strictly local instances require Chrome's Prompt API.
  */
 export function getFirebaseContext() {
   if (cachedContext) return cachedContext;
@@ -151,22 +173,8 @@ export function getFirebaseContext() {
   const cloudModelName = DEFAULT_CLOUD_MODEL;
 
   const models = {
-    classifier: getGenerativeModel(ai, {
-      mode: InferenceMode.ONLY_ON_DEVICE,
-      onDeviceParams: {
-        createOptions: {
-          initialPrompts: [{ role: 'system', content: CLASSIFIER_SYSTEM_PROMPT }],
-        },
-      },
-    }),
-    local: getGenerativeModel(ai, {
-      mode: resolveMode('local', InferenceMode.ONLY_ON_DEVICE),
-      onDeviceParams: {
-        createOptions: {
-          initialPrompts: [{ role: 'system', content: EMBER_SYSTEM_PROMPT }],
-        },
-      },
-    }),
+    classifier: createOnDeviceOnlyModel(ai, CLASSIFIER_SYSTEM_PROMPT),
+    local: createOnDeviceOnlyModel(ai, EMBER_SYSTEM_PROMPT),
     hybrid: getGenerativeModel(ai, {
       mode: resolveMode('hybrid', InferenceMode.PREFER_ON_DEVICE),
       inCloudParams: {
@@ -241,13 +249,13 @@ export async function getAppCheckToken() {
  * @returns {Promise<{ available: boolean, status: string, hint: string }>}
  */
 export async function checkOnDeviceAvailability() {
-  const flagHint =
-    'Enable chrome://flags → "Gemma 4 for Built-in AI" (Chrome desktop ≥139) and restart Chrome.';
+  const setupHint =
+    'Turn on On-device AI in Chrome Settings → AI Innovations. To use Gemma 4, enable its flag and relaunch Chrome.';
 
   try {
-    // Modern Chrome Prompt API (LanguageModel global)
-    if (typeof globalThis.LanguageModel?.availability === 'function') {
-      const status = await globalThis.LanguageModel.availability();
+    const provider = getPromptApiProvider();
+    if (provider) {
+      const status = await provider.availability();
       if (status === 'available' || status === 'readily') {
         return {
           available: true,
@@ -259,37 +267,28 @@ export async function checkOnDeviceAvailability() {
         return {
           available: false,
           status,
-          hint: `On-device model status: ${status}. Keep Chrome open to finish downloading.`,
+          hint: status === 'downloading'
+            ? 'Chrome is downloading the on-device model. Keep Chrome open until it finishes.'
+            : 'Send an on-device request to start the model download. This can take several minutes.',
         };
       }
       return {
         available: false,
         status: String(status),
-        hint: flagHint,
-      };
-    }
-
-    // Legacy window.ai.languageModel.capabilities fallback
-    if (typeof globalThis.ai?.languageModel?.capabilities === 'function') {
-      const caps = await globalThis.ai.languageModel.capabilities();
-      const status = caps?.available || 'no';
-      return {
-        available: status === 'readily',
-        status,
-        hint: status === 'readily' ? 'Chrome built-in on-device AI is ready.' : flagHint,
+        hint: setupHint,
       };
     }
   } catch (err) {
     return {
       available: false,
       status: 'error',
-      hint: `${flagHint} (${err?.message || 'probe failed'})`,
+      hint: `${setupHint} (${err?.message || 'probe failed'})`,
     };
   }
 
   return {
     available: false,
     status: 'unavailable',
-    hint: flagHint,
+    hint: setupHint,
   };
 }

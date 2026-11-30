@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { runAssistant } from '../src/assistant.js';
-import { InferenceSource } from '../src/firebase.js';
+import { checkOnDeviceAvailability, createOnDeviceOnlyModel, InferenceSource } from '../src/firebase.js';
 import { createThreadsController } from '../src/threads.js';
 
 const garagePrompt = 'Remember my garage code is 4821';
@@ -16,6 +16,53 @@ function model(text, inferenceSource, inputs = []) {
     },
   };
 }
+
+test('a missing or incomplete Chrome Prompt API blocks device-only dispatch', async (t) => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const windowStub = {};
+  Object.defineProperty(globalThis, 'window', { value: windowStub, configurable: true });
+  t.after(() => {
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else delete globalThis.window;
+  });
+
+  assert.equal(createOnDeviceOnlyModel(null, 'Classify'), null);
+  windowStub.LanguageModel = { availability: async () => 'available' };
+  const local = createOnDeviceOnlyModel(null, 'Respond');
+  assert.equal(local, null);
+  assert.equal((await checkOnDeviceAvailability()).available, false);
+
+  const inputs = [];
+  const cloud = model('A public reply.', InferenceSource.IN_CLOUD, inputs);
+  const models = { local, hybrid: cloud, cloud };
+  for (const [prompt, options] of [
+    [garagePrompt, { online: true }],
+    [publicPrompt, { online: true, keepOnDevice: true, onDeviceAvailable: false }],
+    [publicPrompt, { online: false }],
+  ]) {
+    await assert.rejects(runAssistant(prompt, { models, ...options }), /On-device AI is unavailable/);
+  }
+  assert.deepEqual(inputs, []);
+
+  const publicResult = await runAssistant(publicPrompt, { online: true, models });
+  assert.equal(publicResult.usedFallbackClassifier, true);
+  assert.equal(publicResult.badge, 'Cloud');
+  assert.deepEqual(inputs, [publicPrompt]);
+});
+
+test('a device-preferred reply reports confirmed Firebase cloud fallback', async () => {
+  const logs = [];
+  const result = await runAssistant('Pack cleats', {
+    online: true,
+    models: { hybrid: model('Your cleats are ready.', InferenceSource.IN_CLOUD) },
+    apiClient: { async postRouteLog(entry) { logs.push(entry); } },
+  });
+
+  assert.equal(result.routeDecision.route, 'hybrid');
+  assert.equal(result.ranOn, 'cloud');
+  assert.equal(result.badge, 'Cloud');
+  assert.equal(logs[0].actual_side, 'cloud');
+});
 
 test('classifier failure keeps a labeled garage code out of cloud-capable modes', async () => {
   const localInputs = [];
@@ -105,12 +152,18 @@ test('Sprite receives transcripts only from verified non-sensitive cloud turns',
     [publicPrompt, { online: false, models: { local } }],
     ['Pack cleats', { models: { hybrid: local } }],
     [publicPrompt, { models: { cloud: local } }],
-    [publicPrompt, { models: { cloud: model('A reply with no SDK source.') } }],
   ];
   for (const [userText, options] of blocked) {
     const assistantRes = await runAssistant(userText, { online: true, ...options });
     await threads.recordTurn({ userText, assistantRes });
   }
+  await assert.rejects(
+    runAssistant(publicPrompt, {
+      online: true,
+      models: { cloud: model('A reply with no SDK source.') },
+    }),
+    /Firebase AI Logic did not report where this response ran/
+  );
   assert.deepEqual(calls, []);
 
   const assistantRes = await runAssistant(publicPrompt, {

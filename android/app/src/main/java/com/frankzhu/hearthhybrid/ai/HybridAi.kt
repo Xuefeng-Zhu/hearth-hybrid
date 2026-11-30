@@ -170,28 +170,23 @@ class FirebaseHybridAiClient(
     }
 
     override suspend fun generate(role: AiRole, prompt: String): AiGenerationResult {
-        val (model, effectivePrompt, defaultSide) = when (role) {
-            AiRole.CLASSIFIER -> Triple(
-                classifierModel,
-                "$CLASSIFIER_SYSTEM_PROMPT\n\nUser message:\n$prompt",
-                RanOn.DEVICE,
-            )
-            AiRole.LOCAL -> Triple(
-                localModel,
-                "$EMBER_SYSTEM_PROMPT\n\n$prompt",
-                RanOn.DEVICE,
-            )
-            AiRole.HYBRID -> Triple(hybridModel, prompt, RanOn.DEVICE)
-            AiRole.CLOUD -> Triple(cloudModel, prompt, RanOn.CLOUD)
+        val (model, effectivePrompt) = when (role) {
+            AiRole.CLASSIFIER -> classifierModel to "$CLASSIFIER_SYSTEM_PROMPT\n\nUser message:\n$prompt"
+            AiRole.LOCAL -> localModel to "$EMBER_SYSTEM_PROMPT\n\n$prompt"
+            AiRole.HYBRID -> hybridModel to prompt
+            AiRole.CLOUD -> cloudModel to prompt
         }
 
         val response = model.generateContent(effectivePrompt)
-        val text = response.text?.trim().orEmpty()
-        val reportedSide = response.reportedSide
+        val ranOn = response.reportedSide ?: when (role) {
+            // ONLY_ON_DEVICE requests cannot fall back to cloud.
+            AiRole.CLASSIFIER, AiRole.LOCAL -> RanOn.DEVICE
+            AiRole.HYBRID, AiRole.CLOUD -> error("Firebase AI Logic did not report where this response ran.")
+        }
         return AiGenerationResult(
-            text = text,
-            ranOn = reportedSide ?: defaultSide,
-            cloudVerified = reportedSide == RanOn.CLOUD,
+            text = response.text?.trim().orEmpty(),
+            ranOn = ranOn,
+            cloudVerified = ranOn == RanOn.CLOUD,
         )
     }
 

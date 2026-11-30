@@ -3,7 +3,7 @@
  * 1. Classify prompt on-device (ONLY_ON_DEVICE) -> fallback to local regex classifier (never cloud).
  * 2. Route via shared routing policy (src/router.js).
  * 3. Execute on chosen Firebase AI Logic model (local / hybrid / cloud / redact_then_cloud).
- * 4. Report real inference source (InferenceSource) when exposed by SDK.
+ * 4. Report the inference source returned by Firebase AI Logic.
  */
 
 import { routeRequest, classifyPromptFallback } from './router.js';
@@ -75,7 +75,7 @@ function detectRanOn(response) {
   if (source === InferenceSource.IN_CLOUD) {
     return 'cloud';
   }
-  return null;
+  throw new Error('Firebase AI Logic did not report where this response ran.');
 }
 
 function buildContextPrefix(contextNotes, includePrivate) {
@@ -147,13 +147,12 @@ export async function runAssistant(prompt, options = {}) {
 
   if (!models) {
     throw new Error(
-      'Firebase is not configured yet. Copy web/.env.example to web/.env and add your VITE_FIREBASE_* keys.'
+      'Firebase is not configured yet. Copy web/.env.example to web/.env.local and add your VITE_FIREBASE_* settings.'
     );
   }
 
   let text = '';
-  let ranOn = 'device';
-  let reportedSide;
+  let ranOn;
   let redactedPrompt = null;
   let redactionMapping = null;
   let tokensLocal = 0;
@@ -184,20 +183,24 @@ export async function runAssistant(prompt, options = {}) {
 
   // 3. Execute on the chosen model
   if (routeDecision.route === 'local') {
+    if (!models.local) {
+      throw new Error('On-device AI is unavailable in this browser. This request stayed on your device.');
+    }
     const fullPrompt = buildContextPrefix(contextNotes, true) + prompt;
     const result = await models.local.generateContent(fullPrompt);
     const response = result.response;
+    ranOn = detectRanOn(response);
+    if (ranOn !== 'device') {
+      throw new Error('Firebase AI Logic reported a cloud response for a device-only request.');
+    }
     text = response.text();
-    reportedSide = detectRanOn(response);
-    ranOn = reportedSide ?? 'device';
     tokensLocal = estimateTokens(fullPrompt) + estimateTokens(text);
   } else if (routeDecision.route === 'hybrid') {
     const fullPrompt = buildContextPrefix(contextNotes, false) + prompt;
     const result = await models.hybrid.generateContent(fullPrompt);
     const response = result.response;
     text = response.text();
-    reportedSide = detectRanOn(response);
-    ranOn = reportedSide ?? 'device';
+    ranOn = detectRanOn(response);
     if (ranOn === 'device') {
       tokensLocal = estimateTokens(fullPrompt) + estimateTokens(text);
     } else {
@@ -226,8 +229,7 @@ export async function runAssistant(prompt, options = {}) {
       spriteClient: tools ? options.apiClient : null,
     });
     const rawReply = chatRes.text;
-    reportedSide = detectRanOn(chatRes.response);
-    ranOn = reportedSide ?? 'cloud';
+    ranOn = detectRanOn(chatRes.response);
     toolUses = chatRes.toolUses;
     webSearches = chatRes.webSearches;
     emailDrafts = (chatRes.emailDrafts || []).map((draft) => ({
@@ -275,8 +277,7 @@ export async function runAssistant(prompt, options = {}) {
       spriteClient: tools ? options.apiClient : null,
     });
     text = chatRes.text;
-    reportedSide = detectRanOn(chatRes.response);
-    ranOn = reportedSide ?? 'cloud';
+    ranOn = detectRanOn(chatRes.response);
     toolUses = chatRes.toolUses;
     webSearches = chatRes.webSearches;
     emailDrafts = chatRes.emailDrafts;
@@ -334,7 +335,7 @@ export async function runAssistant(prompt, options = {}) {
     text,
     routeDecision,
     ranOn,
-    cloudExecutionConfirmed: reportedSide === 'cloud',
+    cloudExecutionConfirmed: ranOn === 'cloud',
     actualSide,
     badge,
     latencyMs,

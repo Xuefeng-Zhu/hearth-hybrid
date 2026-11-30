@@ -202,12 +202,14 @@ object CloudFunctionCalling {
         } else if (finalText.isBlank() && approvals.isNotEmpty()) {
             finalText = "I prepared an action below. Review the details and tap Approve to save it."
         }
-        val reportedSide = response.reportedSide
+        val ranOn = checkNotNull(response.reportedSide) {
+            "Firebase AI Logic did not report where this response ran."
+        }
 
         return CloudToolTurnResult(
             text = finalText,
-            ranOn = reportedSide ?: RanOn.CLOUD,
-            cloudVerified = reportedSide == RanOn.CLOUD,
+            ranOn = ranOn,
+            cloudVerified = ranOn == RanOn.CLOUD,
             webSearches = webSearches,
             emailDrafts = emailDrafts,
             approvals = approvals,

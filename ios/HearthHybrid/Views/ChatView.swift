@@ -53,8 +53,12 @@ struct ChatView: View {
         }
     }
 
+    private var canRequestReply: Bool {
+        viewModel.isFirebaseConfigured && !viewModel.isSending
+    }
+
     private var canSend: Bool {
-        !viewModel.isSending
+        canRequestReply
             && !viewModel.draftPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -79,6 +83,13 @@ struct ChatView: View {
                 }
 
                 chipsStrip
+                if !viewModel.isFirebaseConfigured {
+                    Text("Add GoogleService-Info.plist and rebuild to use Ember.")
+                        .font(.footnote)
+                        .foregroundStyle(EmberTheme.secondaryText)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 6)
+                }
                 composerCard
             }
             .animation(.easeOut(duration: 0.18), value: viewModel.toastBanner?.id)
@@ -545,9 +556,9 @@ struct ChatView: View {
                         systemImage: "arrow.counterclockwise",
                         label: "Retry prompt",
                         isActive: false,
-                        isEnabled: precedingPrompt != nil && !viewModel.isSending
+                        isEnabled: precedingPrompt != nil && canRequestReply
                     ) {
-                        guard let prompt = precedingPrompt, !viewModel.isSending else { return }
+                        guard let prompt = precedingPrompt, canRequestReply else { return }
                         viewModel.draftPrompt = prompt
                         Task { await viewModel.sendPrompt() }
                     }
@@ -862,7 +873,7 @@ struct ChatView: View {
 
                 ForEach(SamplePrompt.defaults) { sample in
                     Button {
-                        guard !viewModel.isSending else { return }
+                        guard canRequestReply else { return }
                         viewModel.draftPrompt = sample.prompt
                         Task { await viewModel.sendPrompt() }
                     } label: {
@@ -883,7 +894,7 @@ struct ChatView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .disabled(viewModel.isSending)
+                    .disabled(!canRequestReply)
                 }
             }
             .padding(.horizontal, 14)
