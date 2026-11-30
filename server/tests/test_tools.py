@@ -34,6 +34,8 @@ class FakeGateway:
             return {"inbox_id": "hearth-hybrid@agentmail.to"}
         if url.endswith("/messages/send"):
             return {"message_id": "m-1"}
+        if url.endswith("/reply"):
+            return {"message_id": "m-2"}
         raise AssertionError(url)
 
 
@@ -75,6 +77,20 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(out["from"], "hearth-hybrid@agentmail.to")
         send = [c for c in self.gw.calls if c[1].endswith("/send")][0]
         self.assertEqual(send[2]["to"], ["grandma@example.com"])
+
+    def test_reply_requires_confirmation_then_sends(self) -> None:
+        with self.assertRaises(ToolError) as ctx:
+            self.tools.reply_email("abc", {"text": "Thanks"})
+        self.assertEqual(ctx.exception.status, 409)
+        out = self.tools.reply_email("abc", {"text": "Thanks", "confirmed": True})
+        self.assertEqual(out["in_reply_to"], "abc")
+
+    def test_feed_topics(self) -> None:
+        out = self.tools.feed({"topics": ["museums", " ", "parks", "a", "b", "c"]})
+        self.assertEqual([s["topic"] for s in out["sections"]], ["museums", "parks", "a", "b"])
+        self.assertEqual(out["sections"][0]["results"][0]["url"], "https://example.org/m")
+        with self.assertRaises(ToolError):
+            self.tools.feed({"topics": []})
 
 
 if __name__ == "__main__":

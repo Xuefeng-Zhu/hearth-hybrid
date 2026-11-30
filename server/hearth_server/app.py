@@ -20,6 +20,7 @@ import os
 import hmac
 _SKILLS = _Path(__file__).resolve().parents[2] / 'shared' / 'skills.json'
 from .service import ApiError, HearthService
+from .extras import ExtrasService
 
 MAX_BODY_BYTES = 1_048_576  # 1 MiB
 
@@ -39,6 +40,7 @@ class HearthHTTPServer(ThreadingHTTPServer):
         super().__init__(server_address, HearthRequestHandler)
         self.db = db
         self.service = service
+        self.extras = ExtrasService(db)
         self.pusher = pusher
         self.scheduler = scheduler
         self.tools = tools if tools is not None else ConnectorTools()
@@ -62,7 +64,7 @@ class HearthRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Firebase-AppCheck, X-Hearth-Key")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -102,6 +104,73 @@ class HearthRequestHandler(BaseHTTPRequestHandler):
 
     def do_PUT(self) -> None:  # noqa: N802
         self._dispatch("PUT")
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        self._dispatch("DELETE")
+
+    def _extras_route(self, method: str, path: str, query: dict[str, list[str]], device_id: str) -> bool:
+        ex = self.server.extras
+        parts = [p for p in path.split("/") if p][1:]  # drop "v1"
+        if not parts:
+            return False
+        head, rest = parts[0], parts[1:]
+
+        def limit(default: int) -> int:
+            try:
+                return int(query.get("limit", [str(default)])[0])
+            except ValueError:
+                raise ApiError(400, "limit must be an integer") from None
+
+        if head == "threads":
+            if not rest:
+                if method == "GET":
+                    self._send_json(200, {"threads": ex.list_threads()}); return True
+                if method == "POST":
+                    self._send_json(201, ex.create_thread(self._read_json())); return True
+            elif rest == ["search"] and method == "GET":
+                self._send_json(200, ex.search_messages(query.get("q", [""])[0], limit(30))); return True
+            elif len(rest) == 1:
+                if method == "PUT":
+                    self._send_json(200, ex.update_thread(rest[0], self._read_json())); return True
+                if method == "DELETE":
+                    self._send_json(200, ex.delete_thread(device_id, rest[0])); return True
+            elif len(rest) == 2 and rest[1] == "messages":
+                if method == "GET":
+                    self._send_json(200, ex.list_messages(rest[0], limit(200))); return True
+                if method == "POST":
+                    self._send_json(201, ex.add_message(rest[0], self._read_json())); return True
+            raise ApiError(404, f"Route not found: {method} {path}")
+        if head == "skills" and (method in {"POST", "PUT", "DELETE"}):
+            if method == "POST" and not rest:
+                res = ex.save_skill(device_id, self._read_json())
+            elif method == "PUT" and len(rest) == 1:
+                res = ex.save_skill(device_id, self._read_json(), rest[0])
+            elif method == "DELETE" and len(rest) == 1:
+                self._send_json(200, ex.delete_skill(device_id, rest[0])); return True
+            else:
+                raise ApiError(404, f"Route not found: {method} {path}")
+            self._send_json(res.pop("status"), res); return True
+        if head == "goals":
+            if not rest and method == "GET":
+                self._send_json(200, {"goals": ex.list_goals()}); return True
+            if not rest and method == "POST":
+                res = ex.save_goal(device_id, self._read_json())
+                self._send_json(res.pop("status"), res); return True
+            if len(rest) == 1 and method == "PUT":
+                res = ex.save_goal(device_id, self._read_json(), rest[0])
+                self._send_json(res.pop("status"), res); return True
+            if len(rest) == 1 and method == "DELETE":
+                self._send_json(200, ex.delete_goal(device_id, rest[0])); return True
+            raise ApiError(404, f"Route not found: {method} {path}")
+        if head == "reminders" and rest:
+            if rest == ["runs"] and method == "GET":
+                self._send_json(200, {"runs": ex.reminder_runs(None, limit(50))}); return True
+            if len(rest) == 2 and rest[1] == "runs" and method == "GET":
+                self._send_json(200, {"runs": ex.reminder_runs(rest[0], limit(50))}); return True
+            if len(rest) == 2 and rest[1] == "cancel" and method == "POST":
+                self._send_json(200, ex.cancel_reminder(device_id, rest[0])); return True
+            raise ApiError(404, f"Route not found: {method} {path}")
+        return False
 
     def _dispatch(self, method: str) -> None:
         parsed = urllib.parse.urlsplit(self.path)
@@ -167,8 +236,12 @@ class HearthRequestHandler(BaseHTTPRequestHandler):
                     self._send_json(200, self.server.service.get_route_log_stats())
                     return
 
+            if self._extras_route(method, path, query, device_id):
+                return
             if method == "GET" and path == "/v1/skills":
-                self._send_json(200, _json.loads(_SKILLS.read_text(encoding="utf-8")))
+                data = _json.loads(_SKILLS.read_text(encoding="utf-8"))
+                builtin = [{**sk, "builtin": True} for sk in data.get("skills", [])]
+                self._send_json(200, {**data, "skills": builtin + self.server.extras.list_user_skills()})
                 return
             if path == "/v1/artifacts":
                 if method == "GET":
@@ -177,8 +250,21 @@ class HearthRequestHandler(BaseHTTPRequestHandler):
                 if method == "POST":
                     self._send_json(201, self.server.service.create_artifact(device_id, self._read_json()))
                     return
+            if method == "POST" and path == "/v1/feed":
+                try:
+                    self._send_json(200, self.server.tools.feed(self._read_json()))
+                except ToolError as err:
+                    raise ApiError(err.status, str(err)) from None
+                return
             if (path.startswith("/v1/inbox") or path == "/v1/tools/send_email") and os.environ.get("HEARTH_ENABLE_MAIL") != "1":
                 raise ApiError(403, "Mail tools are disabled on this server.")
+            if method == "POST" and path.startswith("/v1/inbox/") and path.endswith("/reply"):
+                mid = urllib.parse.unquote(path[len("/v1/inbox/"):-len("/reply")])
+                try:
+                    self._send_json(200, self.server.tools.reply_email(mid, self._read_json()))
+                except ToolError as err:
+                    raise ApiError(err.status, str(err)) from None
+                return
             if method == "GET" and (path == "/v1/inbox" or path.startswith("/v1/inbox/") or path == "/v1/weather"):
                 try:
                     if path == "/v1/weather":

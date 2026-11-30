@@ -83,6 +83,9 @@ class ReminderScheduler:
                         data={"reminder_id": row["id"], "type": "reminder"},
                     )
                 )
+            from .extras import record_run
+            with self._db.transaction() as conn:
+                record_run(conn, row["id"], row["title"], delivered, "push" if push_token else "in_app")
             if delivered:
                 with self._db.transaction() as conn:
                     conn.execute(

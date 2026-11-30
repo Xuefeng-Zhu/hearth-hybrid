@@ -104,7 +104,7 @@ class HearthService:
     def list_memory(self) -> list[dict[str, Any]]:
         with self._db.transaction() as conn:
             rows = conn.execute(
-                "SELECT key, value, tags_json, updated_at FROM memory_notes ORDER BY key ASC"
+                "SELECT key, value, tags_json, updated_at, kind FROM memory_notes ORDER BY key ASC"
             ).fetchall()
         return [
             {
@@ -112,6 +112,7 @@ class HearthService:
                 "value": row["value"],
                 "tags": json.loads(row["tags_json"]),
                 "updated_at": row["updated_at"],
+                "kind": row["kind"],
             }
             for row in rows
         ]
@@ -128,13 +129,17 @@ class HearthService:
         tags = payload.get("tags", [])
         if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
             raise ApiError(400, "tags must be a list of strings")
+        from .extras import MEMORY_KINDS
+        kind = payload.get("kind") or "note"
+        if kind not in MEMORY_KINDS:
+            raise ApiError(400, f"kind must be one of {list(MEMORY_KINDS)}")
 
         key = key.strip()
         now = utc_now_iso()
         checkpoint_id = f"chk_{uuid.uuid4().hex[:12]}"
         with self._db.transaction() as conn:
             prev = conn.execute(
-                "SELECT key, value, tags_json, updated_at FROM memory_notes WHERE key = ?",
+                "SELECT key, value, tags_json, updated_at, kind FROM memory_notes WHERE key = ?",
                 (key,),
             ).fetchone()
             before_state = (
@@ -144,6 +149,7 @@ class HearthService:
                         "value": prev["value"],
                         "tags": json.loads(prev["tags_json"]),
                         "updated_at": prev["updated_at"],
+                        "kind": prev["kind"],
                     }
                 )
                 if prev is not None
@@ -160,17 +166,18 @@ class HearthService:
             )
             conn.execute(
                 """
-                INSERT INTO memory_notes (key, value, tags_json, updated_at)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO memory_notes (key, value, tags_json, updated_at, kind)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(key) DO UPDATE SET
                     value = excluded.value,
                     tags_json = excluded.tags_json,
-                    updated_at = excluded.updated_at
+                    updated_at = excluded.updated_at,
+                    kind = excluded.kind
                 """,
-                (key, value, json.dumps(tags), now),
+                (key, value, json.dumps(tags), now, kind),
             )
         return {
-            "note": {"key": key, "value": value, "tags": tags, "updated_at": now},
+            "note": {"key": key, "value": value, "tags": tags, "updated_at": now, "kind": kind},
             "checkpoint_id": checkpoint_id,
         }
 
@@ -291,6 +298,7 @@ class HearthService:
                         """,
                         (prev["key"], prev["value"], json.dumps(prev["tags"]), prev["updated_at"]),
                     )
+                    conn.execute("UPDATE memory_notes SET kind = ? WHERE key = ?", (prev.get("kind", "note"), prev["key"]))
             elif entity_type == "artifact":
                 conn.execute("UPDATE artifacts SET deleted = 1 WHERE id = ?", (row["entity_id"],))
             elif entity_type == "reminder":
@@ -306,7 +314,10 @@ class HearthService:
                         (prev["title"], prev["body"], prev["due_at"], prev["status"], entity_id),
                     )
             else:
-                raise ApiError(400, f"Unsupported entity_type '{entity_type}'")
+                from .extras import undo_extra
+                before = json.loads(before_raw) if before_raw else None
+                if not undo_extra(conn, entity_type, row["action"], entity_id, before):
+                    raise ApiError(400, f"Unsupported entity_type '{entity_type}'")
 
             conn.execute("UPDATE timeline_events SET undone = 1 WHERE id = ?", (checkpoint_id,))
         return {

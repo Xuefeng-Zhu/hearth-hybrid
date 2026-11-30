@@ -179,6 +179,35 @@ class ConnectorTools:
                           {"to": [to], "subject": subject, "text": text, "labels": ["hearth-hybrid"]})
         return {"sent": True, "from": inbox, "to": to, "message_id": data.get("message_id")}
 
+    def reply_email(self, message_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if payload.get("confirmed") is not True:
+            raise ToolError("The user must confirm this reply in the app before it is sent.", 409)
+        text = str(payload.get("text") or "").strip()
+        if not message_id or len(message_id) > 512 or not text or len(text) > 10_000:
+            raise ToolError("message id and text (<=10000) are required.", 400)
+        inbox = self._ensure_inbox()
+        data = self._call(MAIL_PROVIDER, "POST",
+                          f"v0/inboxes/{quote(inbox, safe='')}/messages/{quote(message_id, safe='')}/reply",
+                          {"text": text, "labels": ["hearth-hybrid"]})
+        return {"sent": True, "from": inbox, "in_reply_to": message_id, "message_id": data.get("message_id")}
+
+    def feed(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Topic digest for Home Feed: one plain search per topic (no model)."""
+        topics = payload.get("topics") or []
+        if not isinstance(topics, list) or not all(isinstance(t, str) for t in topics):
+            raise ToolError("topics must be a list of strings.", 400)
+        topics = [t.strip()[:120] for t in topics if t.strip()][:4]
+        if not topics:
+            raise ToolError("At least one topic is required.", 400)
+        sections = []
+        for topic in topics:
+            try:
+                res = self.web_search({"query": f"latest news {topic}", "max_results": 3})
+                sections.append({"topic": topic, "results": res["results"], "provider": res["provider"]})
+            except ToolError as err:
+                sections.append({"topic": topic, "results": [], "error": str(err)})
+        return {"sections": sections}
+
     # ---- inbox (AgentMail, read-only) ------------------------------------
     def inbox(self, limit: int = 20) -> dict[str, Any]:
         inbox = self._ensure_inbox()
