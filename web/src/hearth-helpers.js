@@ -106,6 +106,12 @@ export function formatRepeatLabel(repeat) {
   return REPEAT_LABELS[key] || `${key.charAt(0).toUpperCase()}${key.slice(1)}`;
 }
 
+export function getUpcomingReminders(reminders, now) {
+  return reminders.filter(
+    (reminder) => reminder.status === 'scheduled' && Date.parse(reminder.due_at) > now.getTime()
+  );
+}
+
 const LIST_LINE_RE = /^[ \t]*(?:[*-]|\d+[.)])\s+\S/m;
 
 /**

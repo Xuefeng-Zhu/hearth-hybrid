@@ -12,6 +12,7 @@ import {
   wmoCodeToText,
   wmoCodeToIcon,
   formatRepeatLabel,
+  getUpcomingReminders,
   inferArtifactKind,
   inferArtifactTitle,
   canSaveReplyAsArtifact,
@@ -53,11 +54,10 @@ const VIEW_TITLES = {
   timeline: 'Timeline',
   skills: 'Skills',
   artifacts: 'Artifacts',
-  routing: 'Routing log',
   settings: 'Settings',
 };
 
-const MORE_VIEWS = new Set(['memory', 'timeline', 'skills', 'artifacts', 'routing', 'settings']);
+const MORE_VIEWS = new Set(['memory', 'timeline', 'skills', 'artifacts', 'settings']);
 
 // --- Local state ---
 let currentView = 'home';
@@ -940,6 +940,7 @@ function renderHome() {
 
   const hour = now.getHours();
   const isQuietHours = hour >= 22 || hour < 7;
+  const upcomingReminders = getUpcomingReminders(remindersData, now);
 
   // 1. Today card
   const todayBody = document.createDocumentFragment();
@@ -957,7 +958,7 @@ function renderHome() {
   remHeading.textContent = 'Next reminders';
   todayBody.append(remHeading);
 
-  if (remindersData.length === 0) {
+  if (upcomingReminders.length === 0) {
     const emptyRem = document.createElement('p');
     emptyRem.className = 'home-meta';
     emptyRem.textContent = 'No upcoming reminders scheduled.';
@@ -965,7 +966,7 @@ function renderHome() {
   } else {
     const ul = document.createElement('ul');
     ul.className = 'home-rows';
-    remindersData.slice(0, 4).forEach((r) => {
+    upcomingReminders.slice(0, 4).forEach((r) => {
       const li = document.createElement('li');
       li.className = 'home-row-clickable';
       const rep = formatRepeatLabel(r.repeat);
@@ -1124,7 +1125,10 @@ function renderHome() {
     title: 'Routing',
     bodyNode: routingBody,
     primaryFooterLabel: 'Open Routing log',
-    onPrimaryClick: () => selectTab('routing'),
+    onPrimaryClick: () => {
+      selectTab('settings');
+      document.getElementById('settings-routing-log')?.focus();
+    },
     secondaryFooterLabel: 'Ask about this',
     onSecondaryClick: () =>
       openChatWithPrompt('Explain how my private notes and complex requests are routed.'),
@@ -3333,8 +3337,10 @@ function selectTab(rawTarget) {
   if (target === 'timeline') refreshTimeline();
   if (target === 'skills') refreshSkills();
   if (target === 'artifacts') refreshArtifacts();
-  if (target === 'routing') refreshRoutingStats();
-  if (target === 'settings') syncSettingsView();
+  if (target === 'settings') {
+    syncSettingsView();
+    refreshRoutingStats();
+  }
 }
 
 function openSettingsView() {

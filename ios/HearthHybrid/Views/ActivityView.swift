@@ -1,15 +1,10 @@
 import SwiftUI
 
-/// Routing telemetry dashboard and checkpointed Timeline + Undo feed,
+/// Checkpointed Timeline and Undo feed,
 /// matching Hearth's `web/src/style.css` and Android's `ActivityScreen.kt`.
 struct ActivityView: View {
     @Bindable var viewModel: HearthViewModel
     var onBack: (() -> Void)? = nil
-
-    private let columns = [
-        GridItem(.flexible(), spacing: 10),
-        GridItem(.flexible(), spacing: 10),
-    ]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -18,7 +13,6 @@ struct ActivityView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     sectionIntro
-                    routingLogSection
                     timelineSection
                 }
                 .padding(16)
@@ -40,11 +34,7 @@ struct ActivityView: View {
                     .font(.system(size: 28, weight: .medium, design: .serif))
                     .tracking(-0.6)
                     .foregroundStyle(EmberTheme.text)
-                Text(
-                    viewModel.remoteStats != nil
-                        ? "Checkpointed writes on Sprite and visible hybrid routing telemetry."
-                        : "Local session routing telemetry — connect Sprite to sync checkpoints."
-                )
+                Text("Review and undo changes saved to Sprite.")
                 .font(.subheadline)
                 .foregroundStyle(EmberTheme.muted)
             }
@@ -70,31 +60,6 @@ struct ActivityView: View {
                 .foregroundStyle(EmberTheme.accent)
             }
             .buttonStyle(.plain)
-        }
-    }
-
-    // MARK: - Routing Stats Grid
-
-    private var routingLogSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Routing Log")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(EmberTheme.text)
-                Spacer()
-                Text(viewModel.remoteStats != nil ? "Sprite synced" : "This session")
-                    .font(.caption)
-                    .foregroundStyle(EmberTheme.muted)
-            }
-
-            LazyVGrid(columns: columns, spacing: 10) {
-                statCard("Total routed", value: "\(totalRequests)")
-                statCard("On device", value: "\(onDeviceCount)")
-                statCard("Cloud", value: "\(cloudCount)")
-                statCard("Redacted → Cloud", value: "\(redactedCount)")
-                statCard("Tokens kept local", value: "\(tokensKeptLocal)")
-                statCard("Avg latency", value: "\(avgLatencyMs)ms")
-            }
         }
     }
 
@@ -184,6 +149,38 @@ struct ActivityView: View {
                             .stroke(EmberTheme.border, lineWidth: 1)
                     )
                 }
+            }
+        }
+    }
+}
+
+struct RoutingLogView: View {
+    let viewModel: HearthViewModel
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Routing Log")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(EmberTheme.text)
+                Spacer()
+                Text(viewModel.remoteStats != nil ? "Sprite synced" : "This session")
+                    .font(.caption)
+                    .foregroundStyle(EmberTheme.muted)
+            }
+
+            LazyVGrid(columns: columns, spacing: 10) {
+                statCard("Total routed", value: "\(totalRequests)")
+                statCard("On device", value: "\(onDeviceCount)")
+                statCard("Cloud", value: "\(cloudCount)")
+                statCard("Redacted → Cloud", value: "\(redactedCount)")
+                statCard("Tokens kept local", value: "\(tokensKeptLocal)")
+                statCard("Avg latency", value: "\(avgLatencyMs)ms")
             }
         }
     }

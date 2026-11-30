@@ -102,17 +102,6 @@
           >
             <span data-icon="skill"></span> Skills
           </button>
-          <button
-            type="button"
-            class="nav-link tab"
-            role="tab"
-            data-tab="routing"
-            data-view="routing"
-            aria-selected="false"
-          >
-            <span data-icon="route"></span> Routing log
-          </button>
-
           <div id="sidebar-threads" class="threads-section hidden" aria-label="Chats"></div>
 
           <div class="workspace-settings">
@@ -551,21 +540,6 @@
           </div>
         </section>
 
-        <!-- Routing Log View -->
-        <section id="tab-routing" class="view panel tab-pane" role="tabpanel" aria-labelledby="view-title">
-          <div class="section-intro split-heading">
-            <div>
-              <h2>Routing log</h2>
-              <p class="pane-caption">Visible hybrid routing telemetry across on-device, redacted cloud, and cloud inference.</p>
-            </div>
-            <button id="refresh-routing-btn" type="button" class="btn-secondary btn-sm">
-              <span data-icon="refresh" data-icon-size="16"></span>
-              <span>Refresh</span>
-            </button>
-          </div>
-          <div id="routing-stats" class="stats-grid"></div>
-        </section>
-
         <!-- Settings View -->
         <section id="settings-view" class="view panel tab-pane settings-view" role="tabpanel" aria-labelledby="view-title">
           <div class="section-intro">
@@ -590,6 +564,18 @@
               <p id="settings-routing-explanation" class="settings-note">
                 Private low-complexity notes stay on device; complex private prompts are redacted locally before cloud inference.
               </p>
+            </article>
+
+            <article class="card settings-card" aria-labelledby="settings-routing-log">
+              <header class="home-card-header settings-card__header">
+                <span class="home-card-icon"><span data-icon="route" data-icon-size="19"></span></span>
+                <h3 id="settings-routing-log" tabindex="-1">Routing log</h3>
+                <button id="refresh-routing-btn" type="button" class="btn-secondary btn-sm">
+                  <span data-icon="refresh" data-icon-size="16"></span>
+                  <span>Refresh</span>
+                </button>
+              </header>
+              <div id="routing-stats" class="stats-grid"></div>
             </article>
 
             <!-- 2. On-device AI -->
@@ -759,10 +745,6 @@
           <button type="button" class="nav-link tab" data-tab="skills" data-view="skills">
             <span data-icon="skill"></span> Skills
           </button>
-          <button type="button" class="nav-link tab" data-tab="routing" data-view="routing">
-            <span data-icon="route"></span> Routing log
-          </button>
-
           <div id="drawer-threads" class="threads-section hidden" aria-label="Chats"></div>
 
           <div class="workspace-settings">

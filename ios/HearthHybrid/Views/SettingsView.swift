@@ -41,6 +41,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     introSection
                     routingCard
+                    RoutingLogView(viewModel: viewModel)
                     onDeviceAICard
                     spriteSyncCard
                     weatherLocationCard
@@ -48,6 +49,9 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 20)
+            }
+            .refreshable {
+                await viewModel.refreshSprite()
             }
         }
         .background(EmberTheme.canvas)

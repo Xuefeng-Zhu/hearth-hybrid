@@ -190,7 +190,7 @@ struct RootTabView: View {
                 },
                 onOpenReminders: { selectDestination(.reminders) },
                 onOpenMemory: { selectDestination(.memory) },
-                onOpenTimeline: { selectDestination(.timeline) }
+                onOpenSettings: { selectDestination(.settings) }
             )
 
         case .chat:

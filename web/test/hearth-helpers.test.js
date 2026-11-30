@@ -6,6 +6,7 @@ import {
   wmoCodeToText,
   wmoCodeToIcon,
   formatRepeatLabel,
+  getUpcomingReminders,
   inferArtifactKind,
   inferArtifactTitle,
   canSaveReplyAsArtifact,
@@ -60,6 +61,21 @@ test('formatRepeatLabel returns empty string for none and readable labels for sc
   assert.equal(formatRepeatLabel('weekdays'), 'Weekdays');
   assert.equal(formatRepeatLabel('weekly'), 'Weekly');
   assert.equal(formatRepeatLabel('monthly'), 'Monthly');
+});
+
+test('Today shows only future scheduled reminders', () => {
+  const now = new Date('2026-11-29T22:00:00Z');
+  const reminders = [
+    { id: 'past', status: 'scheduled', due_at: '2026-11-29T21:00:00Z' },
+    { id: 'due-now', status: 'scheduled', due_at: '2026-11-29T22:00:00Z' },
+    { id: 'cancelled', status: 'cancelled', due_at: '2026-11-29T23:00:00Z' },
+    { id: 'fired', status: 'fired', due_at: '2026-11-30T00:00:00Z' },
+    { id: 'upcoming', status: 'scheduled', due_at: '2026-11-30T01:00:00Z' },
+    { id: 'invalid-date', status: 'scheduled', due_at: '' },
+  ];
+
+  assert.deepEqual(getUpcomingReminders(reminders, now), [reminders[4]]);
+  assert.equal(reminders.length, 6);
 });
 
 test('inferArtifactKind detects markdown lists as plan and prose as note', () => {

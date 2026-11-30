@@ -12,7 +12,7 @@ struct HomeView: View {
     var onAskAboutInboxMessage: (InboxMessageSummary) -> Void = { _ in }
     let onOpenReminders: () -> Void
     let onOpenMemory: () -> Void
-    let onOpenTimeline: () -> Void
+    let onOpenSettings: () -> Void
 
     @State private var newGoalTitle: String = ""
 
@@ -834,8 +834,8 @@ struct HomeView: View {
         return HearthHomeCard(
             systemImage: "arrow.triangle.branch",
             title: "Routing",
-            primaryFooterLabel: "Open Activity",
-            onPrimaryFooterClick: onOpenTimeline,
+            primaryFooterLabel: "Open Settings",
+            onPrimaryFooterClick: onOpenSettings,
             secondaryFooterLabel: "Ask about this",
             onSecondaryFooterClick: {
                 onOpenChat("Explain how my private notes and complex requests are routed.")
