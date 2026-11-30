@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -31,6 +33,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -43,15 +46,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.frankzhu.hearthhybrid.core.HearthHelpers
 import com.frankzhu.hearthhybrid.data.Reminder
+import com.frankzhu.hearthhybrid.data.ReminderRun
 import com.frankzhu.hearthhybrid.ui.HearthUiState
 import com.frankzhu.hearthhybrid.ui.ReminderPrepState
 import com.frankzhu.hearthhybrid.ui.components.EmberMascot
@@ -72,12 +78,38 @@ private val REPEAT_OPTIONS = listOf(
 fun RemindersScreen(
     state: HearthUiState,
     onCreateReminder: (title: String, body: String, dueInMinutes: Long, repeat: String) -> Unit,
+    onCancelReminder: (id: String) -> Unit = {},
     onPrepOnDevice: (Reminder) -> Unit,
     onDismissPrep: () -> Unit,
     onRefresh: () -> Unit,
+    onRefreshHistory: () -> Unit = {},
 ) {
     val colors = HearthTheme.colors
     var showCreateDialog by remember { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var historyExpanded by rememberSaveable { mutableStateOf(false) }
+
+    val filteredReminders = remember(state.reminders, searchQuery) {
+        HearthHelpers.filterByQuery(state.reminders, searchQuery) { reminder ->
+            listOf(reminder.title, reminder.body, reminder.status, reminder.repeat)
+        }
+    }
+
+    val filteredRuns = remember(state.reminderRuns, searchQuery) {
+        HearthHelpers.filterByQuery(state.reminderRuns, searchQuery) { run ->
+            listOf(run.title, run.channel, if (run.delivered) "delivered" else "missed")
+        }
+    }
+
+    val searchFieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = colors.focus,
+        unfocusedBorderColor = colors.fieldEdge,
+        cursorColor = colors.accent,
+        focusedContainerColor = colors.fieldSurface,
+        unfocusedContainerColor = colors.fieldSurface,
+        focusedTextColor = colors.text,
+        unfocusedTextColor = colors.text,
+    )
 
     LazyColumn(
         modifier = Modifier
@@ -139,6 +171,43 @@ fun RemindersScreen(
                         Text("Refresh", style = MaterialTheme.typography.labelLarge)
                     }
                 }
+
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search reminders…", color = colors.muted) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = HearthIcons.Search,
+                            contentDescription = null,
+                            tint = colors.muted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = HearthIcons.Close,
+                                    contentDescription = "Clear search",
+                                    tint = colors.muted,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = searchFieldColors,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                )
             }
         }
 
@@ -160,41 +229,90 @@ fun RemindersScreen(
             }
         }
 
-        if (state.reminders.isEmpty()) {
-            item(key = "reminders_empty") {
-                Surface(
-                    color = colors.paper,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, colors.border),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+        when {
+            state.reminders.isEmpty() -> {
+                item(key = "reminders_empty") {
+                    Surface(
+                        color = colors.paper,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, colors.border),
                     ) {
-                        EmberMascot(
-                            pose = EmberPose.IDLE,
-                            modifier = Modifier.size(64.dp),
-                            showGlow = false,
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            EmberMascot(
+                                pose = EmberPose.IDLE,
+                                modifier = Modifier.size(64.dp),
+                                showGlow = false,
+                            )
+                            Text(
+                                text = "No scheduled reminders yet. Tap Schedule reminder to add one for your household.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.muted,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+            }
+
+            filteredReminders.isEmpty() -> {
+                item(key = "reminders_no_matches") {
+                    Surface(
+                        color = colors.paper,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         Text(
-                            text = "No scheduled reminders yet. Tap Schedule reminder to add one for your household.",
+                            text = "No reminders match “$searchQuery”.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.muted,
                             textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(20.dp),
                         )
                     }
                 }
             }
-        } else {
-            items(state.reminders, key = { it.id }) { reminder ->
-                ReminderCard(
-                    reminder = reminder,
-                    onPrepClick = { onPrepOnDevice(reminder) },
-                )
+
+            else -> {
+                items(filteredReminders, key = { it.id }) { reminder ->
+                    val isScheduled = reminder.status.equals("scheduled", ignoreCase = true)
+                    ReminderCard(
+                        reminder = reminder,
+                        onPrepClick = { onPrepOnDevice(reminder) },
+                        onCancelClick = if (isScheduled) {
+                            { onCancelReminder(reminder.id) }
+                        } else {
+                            null
+                        },
+                    )
+                }
             }
+        }
+
+        item(key = "reminders_history") {
+            ReminderHistorySection(
+                runs = filteredRuns,
+                totalCount = state.reminderRuns.size,
+                isLoading = state.isLoadingReminderRuns,
+                searchQuery = searchQuery,
+                expanded = historyExpanded,
+                onToggleExpanded = {
+                    val next = !historyExpanded
+                    historyExpanded = next
+                    if (next) {
+                        onRefreshHistory()
+                    }
+                },
+                onRefreshHistory = onRefreshHistory,
+            )
         }
     }
 
@@ -220,12 +338,22 @@ fun RemindersScreen(
 private fun ReminderCard(
     reminder: Reminder,
     onPrepClick: () -> Unit,
+    onCancelClick: (() -> Unit)? = null,
 ) {
     val colors = HearthTheme.colors
     val isComplete = reminder.status.equals("sent", ignoreCase = true) ||
         reminder.status.equals("complete", ignoreCase = true)
-    val stateBg = if (isComplete) colors.badgeDeviceBg else colors.badgePrivateBg
-    val stateFg = if (isComplete) colors.badgeDeviceFg else colors.badgePrivateFg
+    val isCancelled = reminder.status.equals("cancelled", ignoreCase = true)
+    val stateBg = when {
+        isComplete -> colors.badgeDeviceBg
+        isCancelled -> colors.badgeOfflineBg
+        else -> colors.badgePrivateBg
+    }
+    val stateFg = when {
+        isComplete -> colors.badgeDeviceFg
+        isCancelled -> colors.badgeOfflineFg
+        else -> colors.badgePrivateFg
+    }
     val repeatLabel = remember(reminder.repeat) { HearthHelpers.formatRepeatLabel(reminder.repeat) }
 
     Surface(
@@ -332,7 +460,7 @@ private fun ReminderCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -344,25 +472,239 @@ private fun ReminderCard(
                 )
 
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onPrepClick)
-                        .padding(horizontal = 4.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (onCancelClick != null) {
+                        TextButton(
+                            onClick = onCancelClick,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = "Cancel",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.dangerFg,
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onPrepClick)
+                            .padding(horizontal = 4.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = HearthIcons.Sparkle,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "Prep checklist",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.accent,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReminderHistorySection(
+    runs: List<ReminderRun>,
+    totalCount: Int,
+    isLoading: Boolean,
+    searchQuery: String,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    onRefreshHistory: () -> Unit,
+) {
+    val colors = HearthTheme.colors
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = colors.paper,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, colors.border),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpanded)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
-                        imageVector = HearthIcons.Sparkle,
+                        imageVector = HearthIcons.Clock,
                         contentDescription = null,
                         tint = colors.accent,
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = "Prep checklist",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.accent,
+                        text = "History",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.text,
                     )
+                    Surface(
+                        color = colors.panelMuted,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, colors.border),
+                    ) {
+                        Text(
+                            text = "${if (searchQuery.isNotBlank()) runs.size else totalCount}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.muted,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Collapse history" else "Expand history",
+                    tint = colors.muted,
+                )
+            }
+
+            if (expanded) {
+                HorizontalDivider(thickness = 1.dp, color = colors.border)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Recent reminder runs",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.muted,
+                        )
+                        TextButton(
+                            onClick = onRefreshHistory,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Refresh",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.accent,
+                            )
+                        }
+                    }
+
+                    when {
+                        isLoading && runs.isEmpty() -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.accent,
+                                )
+                                Text(
+                                    text = "Loading run history…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.muted,
+                                )
+                            }
+                        }
+
+                        runs.isEmpty() -> {
+                            Text(
+                                text = if (searchQuery.isNotBlank()) {
+                                    "No history runs match “$searchQuery”."
+                                } else {
+                                    "No reminder runs recorded yet."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.muted,
+                            )
+                        }
+
+                        else -> {
+                            runs.forEachIndexed { idx, run ->
+                                if (idx > 0) {
+                                    HorizontalDivider(thickness = 1.dp, color = colors.border)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = run.title.ifBlank { "Reminder" },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = colors.text,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val timeLabel = remember(run.firedAt) {
+                                            if (run.firedAt.isBlank()) "" else formatReminderTime(run.firedAt)
+                                        }
+                                        Text(
+                                            text = listOfNotNull(
+                                                timeLabel.takeIf { it.isNotBlank() },
+                                                run.channel.takeIf { it.isNotBlank() },
+                                            ).joinToString(" · "),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Normal,
+                                            color = colors.muted,
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.width(8.dp))
+
+                                    Surface(
+                                        color = if (run.delivered) colors.badgeDeviceBg else colors.badgeOfflineBg,
+                                        shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (run.delivered) colors.badgeDeviceBorder else colors.badgeOfflineBorder,
+                                        ),
+                                    ) {
+                                        Text(
+                                            text = if (run.delivered) "Delivered" else "Missed",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (run.delivered) colors.badgeDeviceFg else colors.badgeOfflineFg,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

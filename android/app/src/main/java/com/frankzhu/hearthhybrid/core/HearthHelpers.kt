@@ -8,9 +8,14 @@ import kotlinx.serialization.json.doubleOrNull
 import java.net.URI
 import java.net.URLEncoder
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.roundToLong
 
 data class RedactedEmailPrompt(
@@ -27,6 +32,30 @@ data class GeocodedCity(
     val lon: Double,
 )
 
+data class MemoryKindGroup<T>(
+    val kind: String,
+    val label: String,
+    val items: List<T>,
+)
+
+sealed interface ToolApprovalProposal {
+    val id: String
+
+    data class CreateReminderProposal(
+        override val id: String = UUID.randomUUID().toString(),
+        val title: String,
+        val dueAt: String,
+        val repeat: String = "none",
+    ) : ToolApprovalProposal
+
+    data class SaveMemoryProposal(
+        override val id: String = UUID.randomUUID().toString(),
+        val key: String,
+        val value: String,
+        val kind: String = "note",
+    ) : ToolApprovalProposal
+}
+
 /**
  * Pure, dependency-free helpers mirroring `web/src/hearth-helpers.js`:
  * - WMO weather code -> human condition text & icon name
@@ -40,6 +69,41 @@ object HearthHelpers {
     const val DEFAULT_WEATHER_LAT = 47.68
     const val DEFAULT_WEATHER_LON = -122.15
     const val DEFAULT_WEATHER_LABEL = "Redmond, WA"
+
+    val DEFAULT_FEED_TOPICS: List<String> = listOf(
+        "family activities Seattle",
+        "AI news",
+    )
+
+    val MEMORY_KIND_ORDER: List<String> = listOf(
+        "profile",
+        "person",
+        "place",
+        "topic",
+        "daily",
+        "note",
+    )
+
+    val MEMORY_KIND_LABELS: Map<String, String> = linkedMapOf(
+        "profile" to "Profile",
+        "person" to "People",
+        "place" to "Places",
+        "topic" to "Topics",
+        "daily" to "Daily",
+        "note" to "Notes",
+    )
+
+    val VALID_MEMORY_KINDS: Set<String> = MEMORY_KIND_ORDER.toSet()
+
+    val VALID_REMINDER_REPEATS: Set<String> = setOf(
+        "none",
+        "daily",
+        "weekdays",
+        "weekly",
+        "monthly",
+    )
+
+    private val WHITESPACE_SPLIT_REGEX = Regex("""\s+""")
 
     private val WMO_TEXT_BY_CODE = mapOf(
         0 to "Clear sky",
@@ -321,5 +385,125 @@ object HearthHelpers {
         val prim = this[key] as? JsonPrimitive ?: return ""
         if (!prim.isString) return ""
         return prim.content.trim()
+    }
+
+    fun normalizeMemoryKind(raw: String?): String {
+        val cleaned = raw?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        return if (cleaned in VALID_MEMORY_KINDS) cleaned else "note"
+    }
+
+    fun memoryKindLabel(kind: String?): String =
+        MEMORY_KIND_LABELS[normalizeMemoryKind(kind)] ?: "Notes"
+
+    /**
+     * Groups memory notes by canonical kind in display order:
+     * Profile, People, Places, Topics, Daily, Notes.
+     */
+    fun <T> groupMemoryByKind(
+        items: List<T>,
+        kindSelector: (T) -> String?,
+    ): List<MemoryKindGroup<T>> {
+        if (items.isEmpty()) return emptyList()
+        val buckets = linkedMapOf<String, MutableList<T>>()
+        for (kind in MEMORY_KIND_ORDER) {
+            buckets[kind] = mutableListOf()
+        }
+        for (item in items) {
+            val normalized = normalizeMemoryKind(kindSelector(item))
+            buckets.getValue(normalized).add(item)
+        }
+        return MEMORY_KIND_ORDER.mapNotNull { kind ->
+            val bucket = buckets[kind].orEmpty()
+            if (bucket.isEmpty()) {
+                null
+            } else {
+                MemoryKindGroup(
+                    kind = kind,
+                    label = MEMORY_KIND_LABELS.getValue(kind),
+                    items = bucket,
+                )
+            }
+        }
+    }
+
+    /**
+     * Client-side case-insensitive search filter matching all whitespace-separated query tokens
+     * across an item's searchable fields.
+     */
+    fun <T> filterByQuery(
+        items: List<T>,
+        query: String?,
+        fieldsSelector: (T) -> List<String?>,
+    ): List<T> {
+        val trimmed = query?.trim().orEmpty()
+        if (trimmed.isEmpty()) return items
+        val tokens = trimmed
+            .lowercase(Locale.ROOT)
+            .split(WHITESPACE_SPLIT_REGEX)
+            .filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return items
+        return items.filter { item ->
+            val haystack = fieldsSelector(item)
+                .filterNotNull()
+                .joinToString("\n")
+                .lowercase(Locale.ROOT)
+            tokens.all { token -> haystack.contains(token) }
+        }
+    }
+
+    /**
+     * Validates an ISO-8601 date-time string and normalizes it to UTC `YYYY-MM-DDTHH:MM:SSZ`.
+     */
+    fun parseAndNormalizeIsoTimestamp(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || (!trimmed.contains('T') && !trimmed.contains('t'))) {
+            return null
+        }
+        val instant = runCatching { Instant.parse(trimmed) }.getOrNull()
+            ?: runCatching { OffsetDateTime.parse(trimmed).toInstant() }.getOrNull()
+            ?: runCatching { LocalDateTime.parse(trimmed).atZone(ZoneOffset.UTC).toInstant() }.getOrNull()
+            ?: return null
+        return instant.truncatedTo(ChronoUnit.SECONDS).toString()
+    }
+
+    /**
+     * Pure validation for `create_reminder {title, due_at, repeat?}` tool arguments.
+     */
+    fun validateCreateReminderArgs(
+        title: String?,
+        dueAt: String?,
+        repeat: String? = null,
+    ): ToolApprovalProposal.CreateReminderProposal? {
+        val cleanTitle = title?.trim().orEmpty()
+        if (cleanTitle.isEmpty() || cleanTitle.length > 200) return null
+        val normalizedDueAt = parseAndNormalizeIsoTimestamp(dueAt) ?: return null
+        val cleanRepeat = repeat?.trim()?.lowercase(Locale.ROOT).orEmpty().ifEmpty { "none" }
+        if (cleanRepeat !in VALID_REMINDER_REPEATS) return null
+        return ToolApprovalProposal.CreateReminderProposal(
+            title = cleanTitle,
+            dueAt = normalizedDueAt,
+            repeat = cleanRepeat,
+        )
+    }
+
+    /**
+     * Pure validation for `save_memory {key, value, kind}` tool arguments.
+     */
+    fun validateSaveMemoryArgs(
+        key: String?,
+        value: String?,
+        kind: String? = null,
+    ): ToolApprovalProposal.SaveMemoryProposal? {
+        val cleanKey = key?.trim().orEmpty()
+        if (cleanKey.isEmpty() || cleanKey.length > 120) return null
+        val cleanValue = value?.trim().orEmpty()
+        if (cleanValue.isEmpty() || cleanValue.length > 4000) return null
+        val cleanKind = kind?.trim()?.lowercase(Locale.ROOT).orEmpty().ifEmpty { "note" }
+        if (cleanKind !in VALID_MEMORY_KINDS) return null
+        return ToolApprovalProposal.SaveMemoryProposal(
+            key = cleanKey,
+            value = cleanValue,
+            kind = cleanKind,
+        )
     }
 }

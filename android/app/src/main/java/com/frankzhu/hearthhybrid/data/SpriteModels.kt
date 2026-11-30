@@ -17,6 +17,8 @@ data class MemoryNote(
     val tags: List<String> = emptyList(),
     val isPrivate: Boolean = false,
     val updatedAt: String = "",
+    val kind: String = "note",
+    val checkpointId: String? = null,
 )
 
 data class Reminder(
@@ -29,6 +31,21 @@ data class Reminder(
     val createdAt: String,
     val sentAt: String? = null,
     val repeat: String = "none",
+    val checkpointId: String? = null,
+)
+
+data class ReminderRun(
+    val id: String,
+    val reminderId: String,
+    val title: String,
+    val firedAt: String,
+    val delivered: Boolean,
+    val channel: String = "push",
+)
+
+data class CancelledReminderResult(
+    val cancelled: Boolean,
+    val checkpointId: String? = null,
 )
 
 data class TimelineEvent(
@@ -114,6 +131,15 @@ data class Skill(
     val sensitivity: String = "low",
     val tools: List<String> = emptyList(),
     val prompt: String = "",
+    val builtin: Boolean = true,
+    val name: String = "",
+    val markdown: String = "",
+    val updatedAt: String = "",
+)
+
+data class SavedSkill(
+    val skill: Skill,
+    val checkpointId: String? = null,
 )
 
 data class Artifact(
@@ -157,9 +183,78 @@ data class SendEmailResponse(
     val messageId: String? = null,
 )
 
+data class InboxReplyResponse(
+    val sent: Boolean,
+    val from: String = "",
+    val inReplyTo: String = "",
+    val messageId: String? = null,
+)
+
 data class EmailDraft(
     val id: String = UUID.randomUUID().toString(),
     val to: String,
     val subject: String,
     val body: String,
+)
+
+data class ChatThread(
+    val id: String,
+    val title: String,
+    val summary: String = "",
+    val pinned: Boolean = false,
+    val messageCount: Int = 0,
+    val createdAt: String = "",
+    val updatedAt: String = "",
+)
+
+data class ThreadMessage(
+    val id: String,
+    val threadId: String = "",
+    val role: String,
+    val content: String,
+    val badge: String? = null,
+    val route: String? = null,
+    val createdAt: String = "",
+)
+
+data class ThreadMessagesResponse(
+    val thread: ChatThread? = null,
+    val messages: List<ThreadMessage> = emptyList(),
+)
+
+data class ThreadSearchResult(
+    val messageId: String,
+    val threadId: String,
+    val threadTitle: String = "",
+    val role: String = "",
+    val snippet: String = "",
+    val createdAt: String = "",
+)
+
+data class Goal(
+    val id: String,
+    val title: String,
+    val targetDate: String? = null,
+    val progress: Int = 0,
+    val notes: String = "",
+    val done: Boolean = false,
+    val createdAt: String = "",
+    val updatedAt: String = "",
+)
+
+data class SavedGoal(
+    val goal: Goal,
+    val checkpointId: String? = null,
+)
+
+data class FeedSection(
+    val topic: String,
+    val results: List<WebSearchItem> = emptyList(),
+    val provider: String? = null,
+    val error: String? = null,
+)
+
+data class DeletedResult(
+    val deleted: Boolean,
+    val checkpointId: String? = null,
 )

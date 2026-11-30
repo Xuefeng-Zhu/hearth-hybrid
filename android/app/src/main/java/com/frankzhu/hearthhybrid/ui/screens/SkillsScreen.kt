@@ -19,22 +19,34 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.frankzhu.hearthhybrid.core.HearthHelpers
 import com.frankzhu.hearthhybrid.data.Skill
 import com.frankzhu.hearthhybrid.ui.HearthUiState
 import com.frankzhu.hearthhybrid.ui.components.EmberMascot
@@ -46,9 +58,31 @@ import com.frankzhu.hearthhybrid.ui.theme.HearthTheme
 fun SkillsScreen(
     state: HearthUiState,
     onRunSkill: (prompt: String) -> Unit,
+    onCreateSkill: (title: String, description: String, prompt: String) -> Unit = { _, _, _ -> },
+    onUpdateSkill: (id: String, title: String, description: String, prompt: String) -> Unit = { _, _, _, _ -> },
+    onDeleteSkill: (id: String) -> Unit = {},
     onRefresh: () -> Unit,
 ) {
     val colors = HearthTheme.colors
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showNewDialog by remember { mutableStateOf(false) }
+    var editingSkill by remember { mutableStateOf<Skill?>(null) }
+
+    val filteredSkills = remember(state.skills, searchQuery) {
+        HearthHelpers.filterByQuery(state.skills, searchQuery) { skill ->
+            listOf(skill.title, skill.description, skill.prompt, skill.name)
+        }
+    }
+
+    val searchFieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = colors.focus,
+        unfocusedBorderColor = colors.fieldEdge,
+        cursorColor = colors.accent,
+        focusedContainerColor = colors.fieldSurface,
+        unfocusedContainerColor = colors.fieldSurface,
+        focusedTextColor = colors.text,
+        unfocusedTextColor = colors.text,
+    )
 
     LazyColumn(
         modifier = Modifier
@@ -58,45 +92,96 @@ fun SkillsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "skills_intro") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = "Reusable playbooks",
                         style = MaterialTheme.typography.headlineMedium,
                         color = colors.text,
                     )
                     Text(
-                        text = "Start a household routine in Chat. High-sensitivity playbooks stay on device or redact personal details before cloud calls.",
+                        text = "Start a household routine in Chat, or create custom playbooks. High-sensitivity playbooks stay on device or redact personal details before cloud calls.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.secondaryText,
                     )
                 }
-                Spacer(modifier = Modifier.width(12.dp))
-                OutlinedButton(
-                    onClick = onRefresh,
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = colors.paper,
-                        contentColor = colors.accent,
-                    ),
-                    border = BorderStroke(1.dp, colors.controlBorder),
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text("Refresh", style = MaterialTheme.typography.labelMedium)
+                    Button(
+                        onClick = { showNewDialog = true },
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accentFill,
+                            contentColor = colors.onSolid,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("New skill", style = MaterialTheme.typography.labelLarge)
+                    }
+
+                    OutlinedButton(
+                        onClick = onRefresh,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = colors.paper,
+                            contentColor = colors.accent,
+                        ),
+                        border = BorderStroke(1.dp, colors.controlBorder),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Refresh", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
+
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search skills…", color = colors.muted) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = HearthIcons.Search,
+                            contentDescription = null,
+                            tint = colors.muted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = HearthIcons.Close,
+                                    contentDescription = "Clear search",
+                                    tint = colors.muted,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = searchFieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
 
@@ -169,7 +254,7 @@ fun SkillsScreen(
                             )
                             Text(
                                 text = if (state.isOnline) {
-                                    "No household playbooks available right now."
+                                    "No household playbooks yet. Tap New skill to create one."
                                 } else {
                                     "Connect Sprite backend to browse reusable household playbooks."
                                 },
@@ -182,15 +267,79 @@ fun SkillsScreen(
                 }
             }
 
+            filteredSkills.isEmpty() -> {
+                item(key = "skills_no_matches") {
+                    Surface(
+                        color = colors.paper,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "No skills match “$searchQuery”.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.muted,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(20.dp),
+                        )
+                    }
+                }
+            }
+
             else -> {
-                items(state.skills, key = { it.id }) { skill ->
+                items(filteredSkills, key = { it.id }) { skill ->
+                    val tryPrompt = skill.prompt.ifBlank {
+                        skill.markdown.ifBlank { skill.title }
+                    }
                     SkillCard(
                         skill = skill,
-                        onRun = { onRunSkill(skill.prompt) },
+                        onTryIt = { onRunSkill(tryPrompt) },
+                        onEdit = if (!skill.builtin) {
+                            { editingSkill = skill }
+                        } else {
+                            null
+                        },
+                        onDelete = if (!skill.builtin) {
+                            { onDeleteSkill(skill.id) }
+                        } else {
+                            null
+                        },
                     )
                 }
             }
         }
+    }
+
+    if (showNewDialog) {
+        SkillEditorDialog(
+            dialogTitle = "New skill",
+            confirmLabel = "Create",
+            initialTitle = "",
+            initialDescription = "",
+            initialPrompt = "",
+            onDismiss = { showNewDialog = false },
+            onConfirm = { title, description, prompt ->
+                onCreateSkill(title, description, prompt)
+                showNewDialog = false
+            },
+        )
+    }
+
+    editingSkill?.let { target ->
+        SkillEditorDialog(
+            dialogTitle = "Edit skill",
+            confirmLabel = "Save",
+            initialTitle = target.title,
+            initialDescription = target.description,
+            initialPrompt = target.prompt.ifBlank { target.markdown },
+            onDismiss = { editingSkill = null },
+            onConfirm = { title, description, prompt ->
+                onUpdateSkill(target.id, title, description, prompt)
+                editingSkill = null
+            },
+        )
     }
 }
 
@@ -198,7 +347,9 @@ fun SkillsScreen(
 @Composable
 private fun SkillCard(
     skill: Skill,
-    onRun: () -> Unit,
+    onTryIt: () -> Unit,
+    onEdit: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
 ) {
     val colors = HearthTheme.colors
     val isHighSensitivity = skill.sensitivity.equals("high", ignoreCase = true)
@@ -247,6 +398,22 @@ private fun SkillCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        if (!skill.builtin) {
+                            Surface(
+                                color = colors.accentLight,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, colors.secondaryButtonBorder),
+                            ) {
+                                Text(
+                                    text = "Custom",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.actionText,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+
                         Surface(
                             color = sensBg,
                             shape = RoundedCornerShape(999.dp),
@@ -329,15 +496,47 @@ private fun SkillCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Sensitivity: ${skill.sensitivity}",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Normal,
-                    color = colors.muted,
-                )
+                if (onEdit != null || onDelete != null) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (onEdit != null) {
+                            TextButton(
+                                onClick = onEdit,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = "Edit",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.accent,
+                                )
+                            }
+                        }
+                        if (onDelete != null) {
+                            TextButton(
+                                onClick = onDelete,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = "Delete",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colors.dangerFg,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "Sensitivity: ${skill.sensitivity}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Normal,
+                        color = colors.muted,
+                    )
+                }
 
                 Button(
-                    onClick = onRun,
+                    onClick = onTryIt,
                     shape = RoundedCornerShape(8.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -351,9 +550,104 @@ private fun SkillCard(
                         modifier = Modifier.size(14.dp),
                     )
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text("Run", style = MaterialTheme.typography.labelMedium)
+                    Text("Try it", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SkillEditorDialog(
+    dialogTitle: String,
+    confirmLabel: String,
+    initialTitle: String,
+    initialDescription: String,
+    initialPrompt: String,
+    onDismiss: () -> Unit,
+    onConfirm: (title: String, description: String, prompt: String) -> Unit,
+) {
+    val colors = HearthTheme.colors
+    var title by remember(initialTitle) { mutableStateOf(initialTitle) }
+    var description by remember(initialDescription) { mutableStateOf(initialDescription) }
+    var prompt by remember(initialPrompt) { mutableStateOf(initialPrompt) }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = colors.focus,
+        unfocusedBorderColor = colors.fieldEdge,
+        focusedLabelColor = colors.accent,
+        unfocusedLabelColor = colors.muted,
+        cursorColor = colors.accent,
+        focusedContainerColor = colors.fieldSurface,
+        unfocusedContainerColor = colors.fieldSurface,
+        focusedTextColor = colors.text,
+        unfocusedTextColor = colors.text,
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.paper,
+        titleContentColor = colors.text,
+        textContentColor = colors.text,
+        shape = RoundedCornerShape(16.dp),
+        title = {
+            Text(
+                text = dialogTitle,
+                style = MaterialTheme.typography.headlineSmall,
+                color = colors.text,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Title") },
+                    placeholder = { Text("e.g. Weekend outing planner", color = colors.muted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Description") },
+                    placeholder = { Text("Short summary of what this skill does…", color = colors.muted) },
+                    minLines = 2,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = prompt,
+                    onValueChange = { prompt = it },
+                    label = { Text("Prompt") },
+                    placeholder = { Text("Instructions prefilled into Chat…", color = colors.muted) },
+                    minLines = 3,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(title.trim(), description.trim(), prompt.trim()) },
+                enabled = title.isNotBlank() && prompt.isNotBlank(),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accentFill,
+                    contentColor = colors.onSolid,
+                ),
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = colors.muted)
+            }
+        },
+    )
 }

@@ -5,7 +5,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,12 +28,20 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +53,7 @@ import com.frankzhu.hearthhybrid.core.HearthHelpers
 import com.frankzhu.hearthhybrid.data.InboxMessageDetail
 import com.frankzhu.hearthhybrid.data.InboxMessageSummary
 import com.frankzhu.hearthhybrid.ui.HearthUiState
+import com.frankzhu.hearthhybrid.ui.InboxReplyUiState
 import com.frankzhu.hearthhybrid.ui.components.EmberMascot
 import com.frankzhu.hearthhybrid.ui.components.EmberPose
 import com.frankzhu.hearthhybrid.ui.components.HearthIcons
@@ -56,12 +64,23 @@ fun InboxScreen(
     state: HearthUiState,
     onSelectMessage: (String?) -> Unit,
     onAskAboutMessage: (InboxMessageSummary) -> Unit,
+    onSendReply: (messageId: String, text: String) -> Unit = { _, _ -> },
     onRefresh: () -> Unit,
 ) {
+    if (!state.showEmail) return
+
     val colors = HearthTheme.colors
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+
     val selectedSummary = remember(state.inboxMessages, state.selectedInboxMessageId) {
         state.selectedInboxMessageId?.let { id ->
             state.inboxMessages.firstOrNull { it.id == id }
+        }
+    }
+
+    val filteredMessages = remember(state.inboxMessages, searchQuery) {
+        HearthHelpers.filterByQuery(state.inboxMessages, searchQuery) { msg ->
+            listOf(msg.from, msg.subject, msg.preview)
         }
     }
 
@@ -72,11 +91,24 @@ fun InboxScreen(
             detail = state.inboxDetails[selectedSummary.id],
             isLoadingDetail = state.isLoadingInboxDetail,
             isSending = state.isSending,
+            showReply = state.showEmail && !state.inboxDisabled,
+            replyState = state.inboxReplyStates[selectedSummary.id],
             onBack = { onSelectMessage(null) },
             onAskAbout = { onAskAboutMessage(selectedSummary) },
+            onSendReply = { replyText -> onSendReply(selectedSummary.id, replyText) },
         )
         return
     }
+
+    val searchFieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = colors.focus,
+        unfocusedBorderColor = colors.fieldEdge,
+        cursorColor = colors.accent,
+        focusedContainerColor = colors.fieldSurface,
+        unfocusedContainerColor = colors.fieldSurface,
+        focusedTextColor = colors.text,
+        unfocusedTextColor = colors.text,
+    )
 
     LazyColumn(
         modifier = Modifier
@@ -153,6 +185,43 @@ fun InboxScreen(
                         }
                     }
                 }
+
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search inbox…", color = colors.muted) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = HearthIcons.Search,
+                            contentDescription = null,
+                            tint = colors.muted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = HearthIcons.Close,
+                                    contentDescription = "Clear search",
+                                    tint = colors.muted,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = searchFieldColors,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                )
             }
         }
 
@@ -225,8 +294,17 @@ fun InboxScreen(
                 }
             }
 
+            filteredMessages.isEmpty() -> {
+                item(key = "inbox_no_matches") {
+                    InboxEmptyOrStatusCard(
+                        message = "No messages match “$searchQuery”.",
+                        showMascot = false,
+                    )
+                }
+            }
+
             else -> {
-                items(state.inboxMessages, key = { it.id }) { msg ->
+                items(filteredMessages, key = { it.id }) { msg ->
                     InboxMessageListCard(
                         message = msg,
                         isSending = state.isSending,
@@ -358,10 +436,21 @@ private fun InboxDetailPane(
     detail: InboxMessageDetail?,
     isLoadingDetail: Boolean,
     isSending: Boolean,
+    showReply: Boolean,
+    replyState: InboxReplyUiState?,
     onBack: () -> Unit,
     onAskAbout: () -> Unit,
+    onSendReply: (String) -> Unit,
 ) {
     val colors = HearthTheme.colors
+    var replyText by rememberSaveable(summary.id) { mutableStateOf("") }
+
+    LaunchedEffect(replyState?.sent) {
+        if (replyState?.sent == true) {
+            replyText = ""
+        }
+    }
+
     val subject = (detail?.subject?.ifBlank { summary.subject } ?: summary.subject).ifBlank { "(No subject)" }
     val from = (detail?.from?.ifBlank { summary.from } ?: summary.from).ifBlank { "Household inbox" }
     val timestampRaw = detail?.timestamp?.ifBlank { summary.timestamp } ?: summary.timestamp
@@ -375,6 +464,18 @@ private fun InboxDetailPane(
         summary.preview.isNotBlank() -> summary.preview
         else -> "(Empty message body)"
     }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = colors.focus,
+        unfocusedBorderColor = colors.fieldEdge,
+        focusedLabelColor = colors.accent,
+        unfocusedLabelColor = colors.muted,
+        cursorColor = colors.accent,
+        focusedContainerColor = colors.fieldSurface,
+        unfocusedContainerColor = colors.fieldSurface,
+        focusedTextColor = colors.text,
+        unfocusedTextColor = colors.text,
+    )
 
     Column(
         modifier = Modifier
@@ -518,6 +619,107 @@ private fun InboxDetailPane(
                     style = MaterialTheme.typography.bodyLarge,
                     color = colors.text,
                 )
+            }
+        }
+
+        if (showReply) {
+            val isSendingReply = replyState?.isSending == true
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = colors.paper,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, colors.border),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Reply",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.text,
+                        )
+                        Text(
+                            text = "To ${formatSenderName(from)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Normal,
+                            color = colors.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = replyText,
+                        onValueChange = { replyText = it },
+                        placeholder = { Text("Write a reply…", color = colors.muted) },
+                        enabled = !isSendingReply,
+                        minLines = 3,
+                        shape = RoundedCornerShape(8.dp),
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val statusMsg = replyState?.statusMessage
+                        if (!statusMsg.isNullOrBlank()) {
+                            Text(
+                                text = statusMsg,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = when {
+                                    replyState.isError -> colors.dangerFg
+                                    replyState.sent -> colors.badgeDeviceFg
+                                    else -> colors.muted
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        } else {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+
+                        // Explicit Send tap is the sole path invoking sendInboxReply (confirmed = true).
+                        Button(
+                            onClick = { onSendReply(replyText) },
+                            enabled = replyText.isNotBlank() && !isSendingReply,
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.accentFill,
+                                contentColor = colors.onSolid,
+                            ),
+                        ) {
+                            if (isSendingReply) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.onSolid,
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Sending…", style = MaterialTheme.typography.labelMedium)
+                            } else {
+                                Icon(
+                                    imageVector = HearthIcons.SendUp,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Send", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

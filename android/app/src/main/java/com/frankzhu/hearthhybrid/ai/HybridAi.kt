@@ -288,6 +288,8 @@ class FirebaseHybridAiClient(
         const val CLOUD_SYSTEM_PROMPT =
             "$EMBER_SYSTEM_PROMPT " +
                 "When web_search is available, use it for live facts, local places, hours, weather, news, or links. " +
-                "When draft_email is available and the user asks to write or send an email to a recipient, call draft_email so the user can review and confirm sending in the app."
+                "When draft_email is available and the user asks to write or send an email to a recipient, call draft_email so the user can review and confirm sending in the app. " +
+                "When the user asks to schedule a reminder with a time, call create_reminder so they can approve it in the app. " +
+                "When the user asks to remember or save a non-private household note, call save_memory so they can approve it in the app."
     }
 }

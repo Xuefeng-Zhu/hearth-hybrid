@@ -2,6 +2,7 @@ package com.frankzhu.hearthhybrid.ai
 
 import com.frankzhu.hearthhybrid.core.HearthHelpers
 import com.frankzhu.hearthhybrid.core.RanOn
+import com.frankzhu.hearthhybrid.core.ToolApprovalProposal
 import com.frankzhu.hearthhybrid.data.EmailDraft
 import com.frankzhu.hearthhybrid.data.SpriteClient
 import com.frankzhu.hearthhybrid.data.ToolsStatus
@@ -32,6 +33,7 @@ data class CloudToolTurnResult(
     val ranOn: RanOn,
     val webSearches: List<WebSearchResponse> = emptyList(),
     val emailDrafts: List<EmailDraft> = emptyList(),
+    val approvals: List<ToolApprovalProposal> = emptyList(),
     val toolRounds: Int = 0,
     val extraTextChars: Int = 0,
 )
@@ -82,14 +84,51 @@ object CloudFunctionCalling {
         )
     }
 
+    private val CREATE_REMINDER_DECLARATION: FunctionDeclaration by lazy {
+        FunctionDeclaration(
+            name = "create_reminder",
+            description = "Propose scheduling a household reminder for explicit user approval in the app. Does not schedule immediately.",
+            parameters = mapOf(
+                "title" to Schema.string(
+                    description = "Short reminder title.",
+                ),
+                "due_at" to Schema.string(
+                    description = "Due timestamp in ISO-8601 format (e.g. 2026-11-30T17:00:00Z).",
+                ),
+                "repeat" to Schema.string(
+                    description = "Optional repeat schedule: none, daily, weekdays, weekly, or monthly.",
+                ),
+            ),
+        )
+    }
+
+    private val SAVE_MEMORY_DECLARATION: FunctionDeclaration by lazy {
+        FunctionDeclaration(
+            name = "save_memory",
+            description = "Propose saving a household memory note for explicit user approval in the app. Does not save immediately.",
+            parameters = mapOf(
+                "key" to Schema.string(
+                    description = "Short key or identifier for the household note.",
+                ),
+                "value" to Schema.string(
+                    description = "The note text or household detail to save.",
+                ),
+                "kind" to Schema.string(
+                    description = "Memory kind: note, profile, person, place, topic, or daily.",
+                ),
+            ),
+        )
+    }
+
     fun buildToolsForStatus(
         toolsStatus: ToolsStatus?,
         showEmail: Boolean = showEmailEnabled,
     ): List<Tool> {
-        if (toolsStatus == null) return emptyList()
         val declarations = buildList {
-            if (toolsStatus.webSearchAvailable) add(WEB_SEARCH_DECLARATION)
-            if (showEmail && toolsStatus.sendEmailAvailable) add(DRAFT_EMAIL_DECLARATION)
+            if (toolsStatus?.webSearchAvailable == true) add(WEB_SEARCH_DECLARATION)
+            if (showEmail && toolsStatus?.sendEmailAvailable == true) add(DRAFT_EMAIL_DECLARATION)
+            add(CREATE_REMINDER_DECLARATION)
+            add(SAVE_MEMORY_DECLARATION)
         }
         return if (declarations.isEmpty()) {
             emptyList()
@@ -125,6 +164,7 @@ object CloudFunctionCalling {
         var extraChars = 0
         val webSearches = mutableListOf<WebSearchResponse>()
         val emailDrafts = mutableListOf<EmailDraft>()
+        val approvals = mutableListOf<ToolApprovalProposal>()
 
         while (rounds < maxRounds) {
             val calls = response.functionCalls
@@ -138,6 +178,7 @@ object CloudFunctionCalling {
                 val dispatched = dispatchCall(call, spriteClient)
                 dispatched.webSearch?.let { webSearches.add(it) }
                 dispatched.emailDraft?.let { emailDrafts.add(it) }
+                dispatched.approval?.let { approvals.add(it) }
                 extraChars += dispatched.responseJson.toString().length
                 responseParts.add(
                     FunctionResponsePart(
@@ -159,6 +200,8 @@ object CloudFunctionCalling {
         var finalText = response.text?.trim().orEmpty()
         if (finalText.isBlank() && emailDrafts.isNotEmpty()) {
             finalText = "I prepared an email draft below. Review the details and tap Send to deliver it."
+        } else if (finalText.isBlank() && approvals.isNotEmpty()) {
+            finalText = "I prepared an action below. Review the details and tap Approve to save it."
         }
         val ranOn = detectRanOn(response, RanOn.CLOUD)
 
@@ -167,6 +210,7 @@ object CloudFunctionCalling {
             ranOn = ranOn,
             webSearches = webSearches,
             emailDrafts = emailDrafts,
+            approvals = approvals,
             toolRounds = rounds,
             extraTextChars = extraChars,
         )
@@ -177,6 +221,7 @@ object CloudFunctionCalling {
         val responseJson: JsonObject,
         val webSearch: WebSearchResponse? = null,
         val emailDraft: EmailDraft? = null,
+        val approval: ToolApprovalProposal? = null,
     )
 
     private suspend fun dispatchCall(
@@ -256,6 +301,54 @@ object CloudFunctionCalling {
                         body = body,
                     ),
                 )
+            }
+
+            "create_reminder" -> {
+                val proposal = HearthHelpers.validateCreateReminderArgs(
+                    title = call.args.optArgString("title"),
+                    dueAt = call.args.optArgString("due_at"),
+                    repeat = call.args.optArgString("repeat"),
+                )
+                if (proposal == null) {
+                    DispatchedCall(
+                        name = "create_reminder",
+                        responseJson = JsonObject(
+                            mapOf("error" to JsonPrimitive("title and valid ISO-8601 due_at are required."))
+                        ),
+                    )
+                } else {
+                    DispatchedCall(
+                        name = "create_reminder",
+                        responseJson = JsonObject(
+                            mapOf("status" to JsonPrimitive("awaiting_user_approval"))
+                        ),
+                        approval = proposal,
+                    )
+                }
+            }
+
+            "save_memory" -> {
+                val proposal = HearthHelpers.validateSaveMemoryArgs(
+                    key = call.args.optArgString("key"),
+                    value = call.args.optArgString("value"),
+                    kind = call.args.optArgString("kind"),
+                )
+                if (proposal == null) {
+                    DispatchedCall(
+                        name = "save_memory",
+                        responseJson = JsonObject(
+                            mapOf("error" to JsonPrimitive("key, value, and valid kind are required."))
+                        ),
+                    )
+                } else {
+                    DispatchedCall(
+                        name = "save_memory",
+                        responseJson = JsonObject(
+                            mapOf("status" to JsonPrimitive("awaiting_user_approval"))
+                        ),
+                        approval = proposal,
+                    )
+                }
             }
 
             else -> DispatchedCall(

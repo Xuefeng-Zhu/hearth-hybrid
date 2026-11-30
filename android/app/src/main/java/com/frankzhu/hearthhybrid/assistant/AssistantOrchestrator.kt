@@ -14,6 +14,7 @@ import com.frankzhu.hearthhybrid.core.RouteDecision
 import com.frankzhu.hearthhybrid.core.RouteKind
 import com.frankzhu.hearthhybrid.core.RouteRequest
 import com.frankzhu.hearthhybrid.core.Router
+import com.frankzhu.hearthhybrid.core.ToolApprovalProposal
 import com.frankzhu.hearthhybrid.data.EmailDraft
 import com.frankzhu.hearthhybrid.data.MemoryNote
 import com.frankzhu.hearthhybrid.data.Reminder
@@ -43,6 +44,7 @@ data class AssistantResult(
     val tokensCloud: Int = 0,
     val webSearches: List<WebSearchResponse> = emptyList(),
     val emailDrafts: List<EmailDraft> = emptyList(),
+    val approvals: List<ToolApprovalProposal> = emptyList(),
     val toolRounds: Int = 0,
 ) {
     fun canBeSavedAsArtifact(): Boolean = HearthHelpers.canSaveReply(
@@ -116,6 +118,7 @@ class AssistantOrchestrator(
         var tokensCloud = 0
         var webSearches: List<WebSearchResponse> = emptyList()
         var emailDrafts: List<EmailDraft> = emptyList()
+        var approvals: List<ToolApprovalProposal> = emptyList()
         var toolRounds = 0
 
         // 3. Execute on the chosen model role
@@ -170,6 +173,17 @@ class AssistantOrchestrator(
                         body = Redactor.reinsert(draft.body, redactionMapping),
                     )
                 }
+                approvals = cloudRes.approvals.map { proposal ->
+                    when (proposal) {
+                        is ToolApprovalProposal.CreateReminderProposal -> proposal.copy(
+                            title = Redactor.reinsert(proposal.title, redactionMapping),
+                        )
+                        is ToolApprovalProposal.SaveMemoryProposal -> proposal.copy(
+                            key = Redactor.reinsert(proposal.key, redactionMapping),
+                            value = Redactor.reinsert(proposal.value, redactionMapping),
+                        )
+                    }
+                }
                 toolRounds = cloudRes.toolRounds
 
                 // Restore placeholders strictly on device
@@ -196,6 +210,7 @@ class AssistantOrchestrator(
                 ranOn = cloudRes.ranOn
                 webSearches = cloudRes.webSearches
                 emailDrafts = cloudRes.emailDrafts
+                approvals = cloudRes.approvals
                 toolRounds = cloudRes.toolRounds
 
                 val extraTokens = ceil(cloudRes.extraTextChars / 4.0).toInt()
@@ -243,6 +258,7 @@ class AssistantOrchestrator(
             tokensCloud = tokensCloud,
             webSearches = webSearches,
             emailDrafts = emailDrafts,
+            approvals = approvals,
             toolRounds = toolRounds,
         )
     }

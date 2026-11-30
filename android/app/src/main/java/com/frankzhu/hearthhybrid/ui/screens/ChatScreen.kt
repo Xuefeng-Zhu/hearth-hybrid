@@ -33,6 +33,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -61,9 +62,13 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.frankzhu.hearthhybrid.core.ActualSide
 import com.frankzhu.hearthhybrid.core.HearthHelpers
+import com.frankzhu.hearthhybrid.core.ToolApprovalProposal
 import com.frankzhu.hearthhybrid.data.EmailDraft
 import com.frankzhu.hearthhybrid.data.WebSearchResponse
+import com.frankzhu.hearthhybrid.ui.ApprovalStage
+import com.frankzhu.hearthhybrid.ui.ApprovalUiState
 import com.frankzhu.hearthhybrid.ui.ChatMessage
 import com.frankzhu.hearthhybrid.ui.EmailDraftStage
 import com.frankzhu.hearthhybrid.ui.EmailDraftUiState
@@ -117,8 +122,13 @@ fun ChatScreen(
     onOpenWhySheet: (ChatMessage) -> Unit,
     onSendEmailDraft: (draftId: String, to: String, subject: String, body: String) -> Unit = { _, _, _, _ -> },
     onCancelEmailDraft: (draftId: String) -> Unit = {},
+    onApproveProposal: (ToolApprovalProposal) -> Unit = {},
+    onDeclineProposal: (proposalId: String) -> Unit = {},
+    onUndoApproval: (proposalId: String, checkpointId: String) -> Unit = { _, _ -> },
     onSaveReply: (ChatMessage) -> Unit = {},
     onOpenArtifacts: () -> Unit = {},
+    onSearchThreads: (String) -> Unit = {},
+    onSelectSearchThread: (threadId: String, title: String) -> Unit = { _, _ -> },
     pendingDraft: String? = null,
     onConsumePendingDraft: () -> Unit = {},
 ) {
@@ -130,12 +140,17 @@ fun ChatScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var transientHint by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
+    val activeThreadTitle = state.currentThreadTitle.ifBlank { "Main" }
 
     LaunchedEffect(pendingDraft) {
         if (!pendingDraft.isNullOrBlank()) {
             draft = pendingDraft
             onConsumePendingDraft()
         }
+    }
+
+    LaunchedEffect(showSearch, searchQuery) {
+        onSearchThreads(if (showSearch) searchQuery else "")
     }
 
     LaunchedEffect(transientHint) {
@@ -148,7 +163,7 @@ fun ChatScreen(
     // Show Hearth's empty welcome state until a real user turn or assistant reply exists,
     // without modifying HearthViewModel's initial state.
     val conversationMessages = remember(state.messages) {
-        state.messages.filter { it.isUser || it.result != null || it.error != null }
+        state.messages.filter { it.isUser || it.result != null || it.error != null || it.fromThread }
     }
     val visibleMessages = remember(conversationMessages, showSearch, searchQuery) {
         val q = searchQuery.trim()
@@ -158,7 +173,7 @@ fun ChatScreen(
             conversationMessages.filter { it.text.contains(q, ignoreCase = true) }
         }
     }
-    val hasConversation = conversationMessages.isNotEmpty() || state.isSending
+    val hasConversation = conversationMessages.isNotEmpty() || state.isSending || state.isLoadingThreadMessages
 
     val headerPose = when {
         state.isSending -> EmberPose.THINKING
@@ -197,14 +212,20 @@ fun ChatScreen(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Main",
+                        text = activeThreadTitle,
                         fontSize = 16.sp,
                         lineHeight = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = if (state.isSending) "Thinking" else "Listening",
+                        text = when {
+                            state.isSending -> "Thinking"
+                            state.isLoadingThreadMessages -> "Loading chat…"
+                            else -> "Listening"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Normal,
                         color = colors.avatarCaption,
@@ -276,9 +297,11 @@ fun ChatScreen(
                                 Box(modifier = Modifier.weight(1f)) {
                                     if (searchQuery.isEmpty()) {
                                         Text(
-                                            text = "Find in Main…",
+                                            text = "Find in $activeThreadTitle…",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = colors.muted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                     BasicTextField(

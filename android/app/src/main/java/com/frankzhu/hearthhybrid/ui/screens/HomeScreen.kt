@@ -19,17 +19,26 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,14 +49,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.frankzhu.hearthhybrid.ai.OnDeviceStatus
 import com.frankzhu.hearthhybrid.core.HearthHelpers
+import com.frankzhu.hearthhybrid.data.FeedSection
+import com.frankzhu.hearthhybrid.data.Goal
 import com.frankzhu.hearthhybrid.data.InboxMessageSummary
+import com.frankzhu.hearthhybrid.data.WebSearchItem
 import com.frankzhu.hearthhybrid.ui.HearthUiState
 import com.frankzhu.hearthhybrid.ui.components.EmberMascot
 import com.frankzhu.hearthhybrid.ui.components.EmberPose
@@ -75,8 +89,16 @@ fun HomeScreen(
     onRefreshData: () -> Unit,
     onRefreshWeather: () -> Unit = onRefreshData,
     onRefreshInbox: () -> Unit = onRefreshData,
+    onAddGoal: (title: String, targetDate: String?) -> Unit = { _, _ -> },
+    onIncrementGoal: (Goal) -> Unit = {},
+    onToggleGoalDone: (Goal) -> Unit = {},
+    onDeleteGoal: (String) -> Unit = {},
+    onRefreshGoals: () -> Unit = onRefreshData,
+    onRefreshFeed: () -> Unit = onRefreshData,
 ) {
     val colors = HearthTheme.colors
+    val uriHandler = LocalUriHandler.current
+    var showAddGoalDialog by remember { mutableStateOf(false) }
     val todayHeading = remember {
         LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.getDefault()))
     }
@@ -86,6 +108,9 @@ fun HomeScreen(
     }
     val allNotes = state.allContextNotes
     val routing = state.derivedRouting
+    val activeReminders = remember(state.reminders) {
+        state.reminders.filterNot { it.status.equals("cancelled", ignoreCase = true) }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -121,7 +146,7 @@ fun HomeScreen(
                 },
                 onRefreshClick = onRefreshData,
             ) {
-                if (state.reminders.isEmpty() || isNightQuietHours) {
+                if (activeReminders.isEmpty() || isNightQuietHours) {
                     Surface(
                         color = colors.accentLight,
                         shape = RoundedCornerShape(8.dp),
@@ -166,7 +191,7 @@ fun HomeScreen(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
 
-                if (state.reminders.isEmpty()) {
+                if (activeReminders.isEmpty()) {
                     Text(
                         text = "No upcoming reminders scheduled.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -174,7 +199,7 @@ fun HomeScreen(
                     )
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        state.reminders.take(4).forEach { reminder ->
+                        activeReminders.take(4).forEach { reminder ->
                             val repeatLabel = HearthHelpers.formatRepeatLabel(reminder.repeat)
                             Row(
                                 modifier = Modifier
@@ -757,7 +782,518 @@ fun HomeScreen(
                 }
             }
         }
+
+        // 7. Goals card (progress bars, add goal, +10%, done)
+        item(key = "card_goals") {
+            HearthHomeCard(
+                icon = HearthIcons.Check,
+                title = "Goals",
+                primaryFooterLabel = "Add goal",
+                onPrimaryFooterClick = { showAddGoalDialog = true },
+                secondaryFooterLabel = "Ask about this",
+                onSecondaryFooterClick = {
+                    onOpenChat("Help me break down our household goals into small weekly steps.")
+                },
+                onRefreshClick = onRefreshGoals,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HearthMetricRow(
+                        value = "${state.goals.size}",
+                        unit = if (state.goals.size == 1) "goal" else "goals",
+                    )
+                    Button(
+                        onClick = { showAddGoalDialog = true },
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accentFill,
+                            contentColor = colors.onSolid,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Add goal", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                when {
+                    state.isLoadingGoals && state.goals.isEmpty() -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(15.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.accent,
+                            )
+                            Text(
+                                text = "Loading household goals…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.muted,
+                            )
+                        }
+                    }
+
+                    state.goals.isEmpty() -> {
+                        Text(
+                            text = "No goals yet. Tap Add goal to track family milestones.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.muted,
+                        )
+                    }
+
+                    else -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            state.goals.forEachIndexed { index, goal ->
+                                if (index > 0) {
+                                    HorizontalDivider(thickness = 1.dp, color = colors.border)
+                                }
+                                GoalItemRow(
+                                    goal = goal,
+                                    onIncrement = { onIncrementGoal(goal) },
+                                    onToggleDone = { onToggleGoalDone(goal) },
+                                    onDelete = { onDeleteGoal(goal.id) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 8. Feed card (sections with link rows opening browser, refresh)
+        item(key = "card_feed") {
+            HearthHomeCard(
+                icon = HearthIcons.Globe,
+                title = "Feed",
+                primaryFooterLabel = "Refresh",
+                onPrimaryFooterClick = onRefreshFeed,
+                secondaryFooterLabel = "Ask about this",
+                onSecondaryFooterClick = {
+                    onOpenChat("Summarize the latest highlights from my household feed.")
+                },
+                onRefreshClick = onRefreshFeed,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = state.feedTopics.joinToString(" · ").ifBlank { "Curated topics" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = onRefreshFeed,
+                        enabled = !state.isLoadingFeed,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = colors.paper,
+                            contentColor = colors.accent,
+                        ),
+                        border = BorderStroke(1.dp, colors.controlBorder),
+                    ) {
+                        if (state.isLoadingFeed) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp),
+                                strokeWidth = 1.8.dp,
+                                color = colors.accent,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Refresh", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                when {
+                    !state.isOnline && state.feedSections.isEmpty() -> {
+                        Text(
+                            text = "Connect Sprite backend to load your topic feed.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.muted,
+                        )
+                    }
+
+                    state.isLoadingFeed && state.feedSections.isEmpty() -> {
+                        Text(
+                            text = "Loading topic feed…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.muted,
+                        )
+                    }
+
+                    state.feedSections.isEmpty() -> {
+                        Text(
+                            text = "No feed stories available right now. Tap Refresh to check again.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.muted,
+                        )
+                    }
+
+                    else -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            state.feedSections.forEachIndexed { idx, section ->
+                                if (idx > 0) {
+                                    HorizontalDivider(thickness = 1.dp, color = colors.border)
+                                }
+                                FeedSectionBlock(
+                                    section = section,
+                                    onOpenUrl = { url ->
+                                        if (HearthHelpers.isSafeHttpsUrl(url)) {
+                                            runCatching { uriHandler.openUri(url) }
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
+
+    if (showAddGoalDialog) {
+        AddGoalDialog(
+            onDismiss = { showAddGoalDialog = false },
+            onConfirm = { title, targetDate ->
+                onAddGoal(title, targetDate)
+                showAddGoalDialog = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun GoalItemRow(
+    goal: Goal,
+    onIncrement: () -> Unit,
+    onToggleDone: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = HearthTheme.colors
+    val clampedProgress = goal.progress.coerceIn(0, 100)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = goal.title.ifBlank { "Untitled goal" },
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = if (goal.done) colors.muted else colors.text,
+                    textDecoration = if (goal.done) TextDecoration.LineThrough else TextDecoration.None,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!goal.targetDate.isNullOrBlank()) {
+                    Text(
+                        text = "Target: ${goal.targetDate}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Normal,
+                        color = colors.muted,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "$clampedProgress%",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (goal.done) colors.badgeDeviceFg else colors.accent,
+            )
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.size(28.dp),
+            ) {
+                Icon(
+                    imageVector = HearthIcons.Close,
+                    contentDescription = "Delete goal",
+                    tint = colors.muted,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+
+        LinearProgressIndicator(
+            progress = { clampedProgress / 100f },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(999.dp)),
+            color = if (goal.done) colors.badgeDeviceFg else colors.accentFill,
+            trackColor = colors.panelMuted,
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedButton(
+                onClick = onIncrement,
+                enabled = !goal.done && clampedProgress < 100,
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = colors.paper,
+                    contentColor = colors.accent,
+                ),
+                border = BorderStroke(1.dp, colors.controlBorder),
+            ) {
+                Text("+10%", style = MaterialTheme.typography.labelSmall)
+            }
+
+            OutlinedButton(
+                onClick = onToggleDone,
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = if (goal.done) colors.badgeDeviceBg else colors.paper,
+                    contentColor = if (goal.done) colors.badgeDeviceFg else colors.text,
+                ),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (goal.done) colors.badgeDeviceBorder else colors.controlBorder,
+                ),
+            ) {
+                Icon(
+                    imageVector = HearthIcons.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = if (goal.done) "Done" else "Mark done",
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeedSectionBlock(
+    section: FeedSection,
+    onOpenUrl: (String) -> Unit,
+) {
+    val colors = HearthTheme.colors
+    val safeResults: List<WebSearchItem> = remember(section.results) {
+        section.results.filter { HearthHelpers.isSafeHttpsUrl(it.url) }.take(4)
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = section.topic.ifBlank { "Highlights" },
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (!section.provider.isNullOrBlank()) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = section.provider,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Normal,
+                    color = colors.muted,
+                )
+            }
+        }
+
+        when {
+            !section.error.isNullOrBlank() && safeResults.isEmpty() -> {
+                Text(
+                    text = section.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.muted,
+                )
+            }
+
+            safeResults.isEmpty() -> {
+                Text(
+                    text = "No links found for this section.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.muted,
+                )
+            }
+
+            else -> {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    safeResults.forEach { item ->
+                        val cleanUrl = item.url.trim()
+                        val host = remember(cleanUrl) { HearthHelpers.extractHostLabel(cleanUrl) }
+                        val title = item.title.ifBlank { host.ifBlank { cleanUrl } }
+
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(9.dp))
+                                .clickable { onOpenUrl(cleanUrl) },
+                            color = colors.panelMuted,
+                            shape = RoundedCornerShape(9.dp),
+                            border = BorderStroke(1.dp, colors.border),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colors.text,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (host.isNotBlank()) {
+                                        Text(
+                                            text = host,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Normal,
+                                            color = colors.muted,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    imageVector = HearthIcons.External,
+                                    contentDescription = "Open in browser",
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddGoalDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (title: String, targetDate: String?) -> Unit,
+) {
+    val colors = HearthTheme.colors
+    var title by remember { mutableStateOf("") }
+    var targetDate by remember { mutableStateOf("") }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = colors.focus,
+        unfocusedBorderColor = colors.fieldEdge,
+        focusedLabelColor = colors.accent,
+        unfocusedLabelColor = colors.muted,
+        cursorColor = colors.accent,
+        focusedContainerColor = colors.fieldSurface,
+        unfocusedContainerColor = colors.fieldSurface,
+        focusedTextColor = colors.text,
+        unfocusedTextColor = colors.text,
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.paper,
+        titleContentColor = colors.text,
+        textContentColor = colors.text,
+        shape = RoundedCornerShape(16.dp),
+        title = {
+            Text(
+                text = "Add Goal",
+                style = MaterialTheme.typography.headlineSmall,
+                color = colors.text,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Goal title") },
+                    placeholder = { Text("e.g. Build emergency kit", color = colors.muted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = targetDate,
+                    onValueChange = { targetDate = it },
+                    label = { Text("Target date (optional)") },
+                    placeholder = { Text("YYYY-MM-DD", color = colors.muted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(title.trim(), targetDate.trim().ifBlank { null }) },
+                enabled = title.isNotBlank(),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accentFill,
+                    contentColor = colors.onSolid,
+                ),
+            ) {
+                Text("Add goal")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = colors.muted)
+            }
+        },
+    )
 }
 
 @Composable

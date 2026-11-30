@@ -21,10 +21,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.frankzhu.hearthhybrid.core.HearthHelpers
 import com.frankzhu.hearthhybrid.data.MemoryNote
 import com.frankzhu.hearthhybrid.ui.HearthUiState
 import com.frankzhu.hearthhybrid.ui.components.EmberMascot
@@ -69,7 +73,7 @@ private enum class MemoryFilter {
 @Composable
 fun MemoryScreen(
     state: HearthUiState,
-    onSaveNote: (key: String, value: String, tagsRaw: String, isPrivate: Boolean) -> Unit,
+    onSaveNote: (key: String, value: String, tagsRaw: String, isPrivate: Boolean, kind: String) -> Unit,
     onDeletePrivateNote: (String) -> Unit,
     onRefresh: () -> Unit,
 ) {
@@ -87,16 +91,13 @@ fun MemoryScreen(
     }
 
     val filteredNotes = remember(baseList, searchQuery) {
-        val q = searchQuery.trim()
-        if (q.isEmpty()) {
-            baseList
-        } else {
-            baseList.filter { note ->
-                note.key.contains(q, ignoreCase = true) ||
-                    note.value.contains(q, ignoreCase = true) ||
-                    note.tags.any { it.contains(q, ignoreCase = true) }
-            }
+        HearthHelpers.filterByQuery(baseList, searchQuery) { note ->
+            listOf(note.key, note.value, HearthHelpers.memoryKindLabel(note.kind)) + note.tags
         }
+    }
+
+    val groupedNotes = remember(filteredNotes) {
+        HearthHelpers.groupMemoryByKind(filteredNotes) { it.kind }
     }
 
     LazyColumn(
@@ -106,7 +107,6 @@ fun MemoryScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Intro matching Hearth memory-undo.png ("What Hearth knows about you")
         item(key = "memory_intro") {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -122,7 +122,6 @@ fun MemoryScreen(
                     color = colors.secondaryText,
                 )
 
-                // Search bar styled after Hearth #memory-find
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -198,7 +197,6 @@ fun MemoryScreen(
                     }
                 }
 
-                // Hearth .memory-tab filter cards (All / Private / Synced)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -242,7 +240,7 @@ fun MemoryScreen(
                         text = if (searchQuery.isNotBlank()) {
                             "Local · ${filteredNotes.size} hit${if (filteredNotes.size == 1) "" else "s"}"
                         } else {
-                            "${filteredNotes.size} note${if (filteredNotes.size == 1) "" else "s"} shown"
+                            "${filteredNotes.size} note${if (filteredNotes.size == 1) "" else "s"} across ${groupedNotes.size} kind${if (groupedNotes.size == 1) "" else "s"}"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.muted,
@@ -287,7 +285,7 @@ fun MemoryScreen(
             }
         }
 
-        if (filteredNotes.isEmpty()) {
+        if (groupedNotes.isEmpty()) {
             item(key = "memory_empty") {
                 EmptyNoteHint(
                     text = if (searchQuery.isNotBlank()) {
@@ -299,18 +297,49 @@ fun MemoryScreen(
                 )
             }
         } else {
-            items(
-                items = filteredNotes,
-                key = { "${if (it.isPrivate) "priv" else "sync"}:${it.key}" },
-            ) { note ->
-                MemoryNoteCard(
-                    note = note,
-                    onDelete = if (note.isPrivate) {
-                        { onDeletePrivateNote(note.key) }
-                    } else {
-                        null
-                    },
-                )
+            groupedNotes.forEach { group ->
+                item(key = "memory_group_${group.kind}") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp, bottom = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = group.label,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.text,
+                        )
+                        Surface(
+                            color = colors.panelMuted,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, colors.border),
+                        ) {
+                            Text(
+                                text = "${group.items.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.muted,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+
+                items(
+                    items = group.items,
+                    key = { "${if (it.isPrivate) "priv" else "sync"}:${group.kind}:${it.key}" },
+                ) { note ->
+                    MemoryNoteCard(
+                        note = note,
+                        onDelete = if (note.isPrivate) {
+                            { onDeletePrivateNote(note.key) }
+                        } else {
+                            null
+                        },
+                    )
+                }
             }
         }
     }
@@ -318,8 +347,8 @@ fun MemoryScreen(
     if (showAddDialog) {
         AddMemoryDialog(
             onDismiss = { showAddDialog = false },
-            onConfirm = { key, value, tags, isPrivate ->
-                onSaveNote(key, value, tags, isPrivate)
+            onConfirm = { key, value, tags, isPrivate, kind ->
+                onSaveNote(key, value, tags, isPrivate, kind)
                 showAddDialog = false
             },
         )
@@ -386,6 +415,8 @@ private fun MemoryNoteCard(
     onDelete: (() -> Unit)?,
 ) {
     val colors = HearthTheme.colors
+    val kindLabel = remember(note.kind) { HearthHelpers.memoryKindLabel(note.kind) }
+
     Surface(
         color = colors.paper,
         shape = RoundedCornerShape(16.dp),
@@ -430,8 +461,26 @@ private fun MemoryNoteCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (note.isPrivate) {
-                        PrivateNoteBadge()
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Surface(
+                            color = colors.panelMuted,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, colors.border),
+                        ) {
+                            Text(
+                                text = kindLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.secondaryText,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                        if (note.isPrivate) {
+                            PrivateNoteBadge()
+                        }
                     }
                 }
 
@@ -535,13 +584,17 @@ private fun EmptyNoteHint(
 @Composable
 private fun AddMemoryDialog(
     onDismiss: () -> Unit,
-    onConfirm: (key: String, value: String, tagsRaw: String, isPrivate: Boolean) -> Unit,
+    onConfirm: (key: String, value: String, tagsRaw: String, isPrivate: Boolean, kind: String) -> Unit,
 ) {
     val colors = HearthTheme.colors
     var key by remember { mutableStateOf("") }
     var value by remember { mutableStateOf("") }
     var tags by remember { mutableStateOf("") }
+    var kind by remember { mutableStateOf("note") }
+    var kindMenuExpanded by remember { mutableStateOf(false) }
     var isPrivate by remember { mutableStateOf(true) }
+
+    val selectedKindLabel = HearthHelpers.memoryKindLabel(kind)
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = colors.focus,
@@ -570,6 +623,75 @@ private fun AddMemoryDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Kind", style = MaterialTheme.typography.labelMedium, color = colors.muted)
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { kindMenuExpanded = true },
+                        color = colors.fieldSurface,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (kindMenuExpanded) colors.focus else colors.fieldEdge,
+                        ),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = HearthIcons.Book,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = selectedKindLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.text,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowDropDown,
+                                contentDescription = "Select note kind",
+                                tint = colors.muted,
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = kindMenuExpanded,
+                        onDismissRequest = { kindMenuExpanded = false },
+                        containerColor = colors.paper,
+                    ) {
+                        HearthHelpers.MEMORY_KIND_ORDER.forEach { optionKind ->
+                            val optionLabel = HearthHelpers.memoryKindLabel(optionKind)
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = optionLabel,
+                                        color = if (kind == optionKind) colors.selectionText else colors.text,
+                                        fontWeight = if (kind == optionKind) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                },
+                                onClick = {
+                                    kind = optionKind
+                                    kindMenuExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = key,
                     onValueChange = { key = it },
@@ -638,7 +760,7 @@ private fun AddMemoryDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(key, value, tags, isPrivate) },
+                onClick = { onConfirm(key, value, tags, isPrivate, kind) },
                 enabled = key.isNotBlank() && value.isNotBlank(),
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(

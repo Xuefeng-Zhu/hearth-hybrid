@@ -148,6 +148,7 @@ class SpriteClient(
                         tags = obj.optJSONArray("tags").toStringList(),
                         isPrivate = false,
                         updatedAt = obj.optString("updated_at", ""),
+                        kind = obj.optString("kind", "note").trim().lowercase(Locale.ROOT).ifBlank { "note" },
                     )
                 )
             }
@@ -158,20 +159,25 @@ class SpriteClient(
         require(!note.isPrivate) {
             "Private memory notes must never be sent to the Sprite backend."
         }
+        val cleanKind = note.kind.trim().lowercase(Locale.ROOT).ifBlank { "note" }
         val payload = JSONObject().apply {
             put("key", note.key)
             put("value", note.value)
             put("tags", JSONArray(note.tags))
+            put("kind", cleanKind)
             put("private", false)
         }
         val data = request(path = "/v1/memory", method = "PUT", body = payload)
-        val saved = data.optJSONObject("note") ?: return note
+        val checkpointId = data.optNullableString("checkpoint_id")
+        val saved = data.optJSONObject("note") ?: return note.copy(kind = cleanKind, checkpointId = checkpointId)
         return MemoryNote(
             key = saved.getString("key"),
             value = saved.getString("value"),
             tags = saved.optJSONArray("tags").toStringList(),
             isPrivate = false,
             updatedAt = saved.optString("updated_at", ""),
+            kind = saved.optString("kind", cleanKind).trim().lowercase(Locale.ROOT).ifBlank { "note" },
+            checkpointId = checkpointId,
         )
     }
 
@@ -204,7 +210,46 @@ class SpriteClient(
             put("repeat", normalizedRepeat)
         }
         val data = request(path = "/v1/reminders", method = "POST", body = payload)
-        return data.getJSONObject("reminder").toReminder()
+        val checkpointId = data.optNullableString("checkpoint_id")
+        return data.getJSONObject("reminder").toReminder(checkpointId = checkpointId)
+    }
+
+    suspend fun listReminderRuns(
+        reminderId: String? = null,
+        limit: Int = 50,
+    ): List<ReminderRun> {
+        val safeLimit = limit.coerceIn(1, 200)
+        val path = if (reminderId.isNullOrBlank()) {
+            "/v1/reminders/runs?limit=$safeLimit"
+        } else {
+            "/v1/reminders/${encodeSegment(reminderId)}/runs?limit=$safeLimit"
+        }
+        val data = request(path = path, method = "GET")
+        val arr = data.optJSONArray("runs") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                add(
+                    ReminderRun(
+                        id = obj.optString("id", "run_$i"),
+                        reminderId = obj.optString("reminder_id", ""),
+                        title = obj.optString("title", ""),
+                        firedAt = obj.optString("fired_at", ""),
+                        delivered = obj.optBoolean("delivered", false),
+                        channel = obj.optString("channel", "push").ifBlank { "push" },
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun cancelReminder(id: String): CancelledReminderResult {
+        val encoded = encodeSegment(id)
+        val data = request(path = "/v1/reminders/$encoded/cancel", method = "POST")
+        return CancelledReminderResult(
+            cancelled = data.optBoolean("cancelled", true),
+            checkpointId = data.optNullableString("checkpoint_id"),
+        )
     }
 
     suspend fun listTimeline(limit: Int = 50): List<TimelineEvent> {
@@ -319,7 +364,7 @@ class SpriteClient(
     }
 
     suspend fun inboxMessage(id: String): InboxMessageDetail {
-        val encoded = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
+        val encoded = encodeSegment(id)
         val data = request(path = "/v1/inbox/$encoded", method = "GET")
         return InboxMessageDetail(
             id = data.optNullableString("id") ?: id,
@@ -330,22 +375,352 @@ class SpriteClient(
         )
     }
 
+    /**
+     * Replies to an inbox message via `POST /v1/inbox/{message_id}/reply`.
+     * Only an explicit user tap on Send may pass `confirmed = true`.
+     */
+    suspend fun replyInboxMessage(
+        messageId: String,
+        text: String,
+        confirmed: Boolean,
+    ): InboxReplyResponse {
+        val encoded = encodeSegment(messageId)
+        val payload = JSONObject().apply {
+            put("text", text.trim())
+            put("confirmed", confirmed)
+        }
+        val data = request(path = "/v1/inbox/$encoded/reply", method = "POST", body = payload)
+        return InboxReplyResponse(
+            sent = data.optBoolean("sent", false),
+            from = data.optNullableString("from").orEmpty(),
+            inReplyTo = data.optNullableString("in_reply_to") ?: messageId,
+            messageId = data.optNullableString("message_id"),
+        )
+    }
+
+    suspend fun listThreads(): List<ChatThread> {
+        val data = request(path = "/v1/threads", method = "GET")
+        val arr = data.optJSONArray("threads") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                add(obj.toChatThread())
+            }
+        }
+    }
+
+    suspend fun createThread(title: String? = null): ChatThread {
+        val payload = JSONObject().apply {
+            if (!title.isNullOrBlank()) {
+                put("title", title.trim().take(120))
+            }
+        }
+        val data = request(path = "/v1/threads", method = "POST", body = payload)
+        val threadObj = data.optJSONObject("thread") ?: data
+        return threadObj.toChatThread()
+    }
+
+    suspend fun updateThread(
+        id: String,
+        title: String? = null,
+        summary: String? = null,
+        pinned: Boolean? = null,
+    ): ChatThread {
+        val encoded = encodeSegment(id)
+        val payload = JSONObject().apply {
+            if (title != null) put("title", title.trim().take(120))
+            if (summary != null) put("summary", summary.take(4000))
+            if (pinned != null) put("pinned", pinned)
+        }
+        val data = request(path = "/v1/threads/$encoded", method = "PUT", body = payload)
+        val threadObj = data.optJSONObject("thread") ?: data
+        return threadObj.toChatThread()
+    }
+
+    suspend fun deleteThread(id: String): DeletedResult {
+        val encoded = encodeSegment(id)
+        val data = delete("/v1/threads/$encoded")
+        return DeletedResult(
+            deleted = data.optBoolean("deleted", true),
+            checkpointId = data.optNullableString("checkpoint_id"),
+        )
+    }
+
+    suspend fun listThreadMessages(
+        threadId: String,
+        limit: Int = 200,
+    ): ThreadMessagesResponse {
+        val encoded = encodeSegment(threadId)
+        val safeLimit = limit.coerceIn(1, 500)
+        val data = request(path = "/v1/threads/$encoded/messages?limit=$safeLimit", method = "GET")
+        val thread = data.optJSONObject("thread")?.toChatThread()
+        val arr = data.optJSONArray("messages")
+        val messages = if (arr != null) {
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    add(obj.toThreadMessage())
+                }
+            }
+        } else {
+            emptyList()
+        }
+        return ThreadMessagesResponse(thread = thread, messages = messages)
+    }
+
+    suspend fun addThreadMessage(
+        threadId: String,
+        role: String,
+        content: String,
+        meta: Map<String, String> = emptyMap(),
+    ): ThreadMessage {
+        val encoded = encodeSegment(threadId)
+        val metaObj = JSONObject().apply {
+            for ((k, v) in meta) {
+                if (k.isNotBlank() && v.isNotBlank()) {
+                    put(k, v)
+                }
+            }
+        }
+        val payload = JSONObject().apply {
+            put("role", role)
+            put("content", content)
+            put("meta", metaObj)
+        }
+        val data = request(path = "/v1/threads/$encoded/messages", method = "POST", body = payload)
+        val msgObj = data.optJSONObject("message") ?: data
+        return msgObj.toThreadMessage()
+    }
+
+    suspend fun searchThreads(
+        query: String,
+        limit: Int = 30,
+    ): List<ThreadSearchResult> {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) return emptyList()
+        val encodedQ = URLEncoder.encode(cleanQuery, "UTF-8")
+        val safeLimit = limit.coerceIn(1, 100)
+        val data = request(path = "/v1/threads/search?q=$encodedQ&limit=$safeLimit", method = "GET")
+        val arr = data.optJSONArray("results") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                add(
+                    ThreadSearchResult(
+                        messageId = obj.optString("message_id", ""),
+                        threadId = obj.optString("thread_id", ""),
+                        threadTitle = obj.optString("thread_title", ""),
+                        role = obj.optString("role", ""),
+                        snippet = obj.optString("snippet", ""),
+                        createdAt = obj.optString("created_at", ""),
+                    )
+                )
+            }
+        }
+    }
+
     suspend fun skills(): List<Skill> {
         val data = request(path = "/v1/skills", method = "GET")
         val arr = data.optJSONArray("skills") ?: return emptyList()
         return buildList {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                val id = obj.optString("id", "").ifBlank { "skill_$i" }
+                add(obj.toSkill(fallbackIndex = i))
+            }
+        }
+    }
+
+    suspend fun createSkill(
+        title: String,
+        description: String = "",
+        prompt: String,
+    ): SavedSkill {
+        val cleanTitle = title.trim().take(80)
+        val cleanDesc = description.trim().take(300)
+        val cleanPrompt = prompt.trim().take(20000)
+        val payload = JSONObject().apply {
+            put("title", cleanTitle)
+            put("name", cleanTitle)
+            put("description", cleanDesc)
+            put("prompt", cleanPrompt)
+            put("markdown", cleanPrompt)
+        }
+        val data = request(path = "/v1/skills", method = "POST", body = payload)
+        val skillObj = data.optJSONObject("skill") ?: JSONObject().apply {
+            put("id", "")
+            put("title", cleanTitle)
+            put("name", cleanTitle)
+            put("description", cleanDesc)
+            put("prompt", cleanPrompt)
+            put("markdown", cleanPrompt)
+            put("builtin", false)
+        }
+        return SavedSkill(
+            skill = skillObj.toSkill(),
+            checkpointId = data.optNullableString("checkpoint_id"),
+        )
+    }
+
+    suspend fun updateSkill(
+        id: String,
+        title: String,
+        description: String = "",
+        prompt: String,
+    ): SavedSkill {
+        val encoded = encodeSegment(id)
+        val cleanTitle = title.trim().take(80)
+        val cleanDesc = description.trim().take(300)
+        val cleanPrompt = prompt.trim().take(20000)
+        val payload = JSONObject().apply {
+            put("title", cleanTitle)
+            put("name", cleanTitle)
+            put("description", cleanDesc)
+            put("prompt", cleanPrompt)
+            put("markdown", cleanPrompt)
+        }
+        val data = request(path = "/v1/skills/$encoded", method = "PUT", body = payload)
+        val skillObj = data.optJSONObject("skill") ?: JSONObject().apply {
+            put("id", id)
+            put("title", cleanTitle)
+            put("name", cleanTitle)
+            put("description", cleanDesc)
+            put("prompt", cleanPrompt)
+            put("markdown", cleanPrompt)
+            put("builtin", false)
+        }
+        return SavedSkill(
+            skill = skillObj.toSkill(),
+            checkpointId = data.optNullableString("checkpoint_id"),
+        )
+    }
+
+    suspend fun deleteSkill(id: String): DeletedResult {
+        val encoded = encodeSegment(id)
+        val data = delete("/v1/skills/$encoded")
+        return DeletedResult(
+            deleted = data.optBoolean("deleted", true),
+            checkpointId = data.optNullableString("checkpoint_id"),
+        )
+    }
+
+    suspend fun listGoals(): List<Goal> {
+        val data = request(path = "/v1/goals", method = "GET")
+        val arr = data.optJSONArray("goals") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                add(obj.toGoal())
+            }
+        }
+    }
+
+    suspend fun createGoal(
+        title: String,
+        targetDate: String? = null,
+        progress: Int = 0,
+        notes: String = "",
+    ): SavedGoal {
+        val cleanTitle = title.trim().take(160)
+        val cleanTarget = targetDate?.trim()?.takeIf { it.isNotEmpty() }
+        val payload = JSONObject().apply {
+            put("title", cleanTitle)
+            if (cleanTarget != null) {
+                put("target_date", cleanTarget)
+            }
+            put("progress", progress.coerceIn(0, 100))
+            if (notes.isNotBlank()) {
+                put("notes", notes.take(4000))
+            }
+        }
+        val data = request(path = "/v1/goals", method = "POST", body = payload)
+        val goalObj = data.optJSONObject("goal") ?: JSONObject().apply {
+            put("id", "")
+            put("title", cleanTitle)
+            put("progress", progress.coerceIn(0, 100))
+        }
+        return SavedGoal(
+            goal = goalObj.toGoal(),
+            checkpointId = data.optNullableString("checkpoint_id"),
+        )
+    }
+
+    suspend fun updateGoal(
+        id: String,
+        title: String? = null,
+        targetDate: String? = null,
+        progress: Int? = null,
+        notes: String? = null,
+        done: Boolean? = null,
+    ): SavedGoal {
+        val encoded = encodeSegment(id)
+        val payload = JSONObject().apply {
+            if (title != null) put("title", title.trim().take(160))
+            if (targetDate != null) {
+                if (targetDate.isBlank()) {
+                    put("target_date", JSONObject.NULL)
+                } else {
+                    put("target_date", targetDate.trim())
+                }
+            }
+            if (progress != null) put("progress", progress.coerceIn(0, 100))
+            if (notes != null) put("notes", notes.take(4000))
+            if (done != null) put("done", done)
+        }
+        val data = request(path = "/v1/goals/$encoded", method = "PUT", body = payload)
+        val goalObj = data.optJSONObject("goal") ?: data
+        return SavedGoal(
+            goal = goalObj.toGoal(),
+            checkpointId = data.optNullableString("checkpoint_id"),
+        )
+    }
+
+    suspend fun deleteGoal(id: String): DeletedResult {
+        val encoded = encodeSegment(id)
+        val data = delete("/v1/goals/$encoded")
+        return DeletedResult(
+            deleted = data.optBoolean("deleted", true),
+            checkpointId = data.optNullableString("checkpoint_id"),
+        )
+    }
+
+    suspend fun feed(topics: List<String>): List<FeedSection> {
+        val cleanTopics = topics.map { it.trim().take(120) }
+            .filter { it.isNotEmpty() }
+            .take(4)
+        if (cleanTopics.isEmpty()) return emptyList()
+        val payload = JSONObject().apply {
+            put("topics", JSONArray(cleanTopics))
+        }
+        val data = request(path = "/v1/feed", method = "POST", body = payload)
+        val arr = data.optJSONArray("sections") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val secObj = arr.optJSONObject(i) ?: continue
+                val resultsArr = secObj.optJSONArray("results")
+                val items = if (resultsArr != null) {
+                    buildList {
+                        for (j in 0 until resultsArr.length()) {
+                            val itemObj = resultsArr.optJSONObject(j) ?: continue
+                            val url = itemObj.optNullableString("url") ?: continue
+                            add(
+                                WebSearchItem(
+                                    title = itemObj.optNullableString("title").orEmpty().ifBlank { url },
+                                    url = url,
+                                    snippet = itemObj.optNullableString("snippet").orEmpty(),
+                                    published = itemObj.optNullableString("published"),
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    emptyList()
+                }
                 add(
-                    Skill(
-                        id = id,
-                        title = obj.optString("title", id),
-                        icon = obj.optString("icon", "skill").ifBlank { "skill" },
-                        description = obj.optString("description", ""),
-                        sensitivity = obj.optString("sensitivity", "low").ifBlank { "low" },
-                        tools = obj.optJSONArray("tools").toStringList(),
-                        prompt = obj.optString("prompt", ""),
+                    FeedSection(
+                        topic = secObj.optString("topic", ""),
+                        results = items,
+                        provider = secObj.optNullableString("provider"),
+                        error = secObj.optNullableString("error"),
                     )
                 )
             }
@@ -487,6 +862,18 @@ class SpriteClient(
         )
     }
 
+    private suspend fun delete(
+        path: String,
+        authenticated: Boolean = true,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): JSONObject = request(
+        path = path,
+        method = "DELETE",
+        body = null,
+        authenticated = authenticated,
+        extraHeaders = extraHeaders,
+    )
+
     private suspend fun request(
         path: String,
         method: String,
@@ -539,13 +926,20 @@ class SpriteClient(
             null
         }
 
+        val upperMethod = method.uppercase(Locale.ROOT)
+        val hasWritableBody = upperMethod != "DELETE" &&
+            upperMethod != "GET" &&
+            (body != null || upperMethod == "POST" || upperMethod == "PUT")
+
         val url = URL("$cleanBaseUrl$path")
         val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = method
+            requestMethod = upperMethod
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            if (hasWritableBody) {
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
             if (!bearerToken.isNullOrBlank()) {
                 setRequestProperty("Authorization", "Bearer $bearerToken")
             }
@@ -557,19 +951,16 @@ class SpriteClient(
                     setRequestProperty(k, v)
                 }
             }
-            if (body != null || method == "POST" || method == "PUT") {
+            if (hasWritableBody) {
                 doOutput = true
             }
         }
 
         try {
-            if (body != null) {
+            if (hasWritableBody) {
+                val payloadBytes = (body?.toString() ?: "{}").toByteArray(Charsets.UTF_8)
                 conn.outputStream.use { os ->
-                    os.write(body.toString().toByteArray(Charsets.UTF_8))
-                }
-            } else if (method == "POST" || method == "PUT") {
-                conn.outputStream.use { os ->
-                    os.write("{}".toByteArray(Charsets.UTF_8))
+                    os.write(payloadBytes)
                 }
             }
 
@@ -580,9 +971,9 @@ class SpriteClient(
             if (code !in 200..299) {
                 val detail = parseErrorDetail(text)
                 val msg = if (detail.isNotBlank()) {
-                    "Sprite $method $path failed ($code): $detail"
+                    "Sprite $upperMethod $path failed ($code): $detail"
                 } else {
-                    "Sprite $method $path failed ($code)"
+                    "Sprite $upperMethod $path failed ($code)"
                 }
                 throw SpriteHttpException(statusCode = code, detail = detail, message = msg)
             }
@@ -600,6 +991,9 @@ class SpriteClient(
         private const val READ_TIMEOUT_MS = 15_000
     }
 }
+
+private fun encodeSegment(raw: String): String =
+    URLEncoder.encode(raw, "UTF-8").replace("+", "%20")
 
 private fun parseErrorDetail(rawText: String): String {
     val trimmed = rawText.trim()
@@ -661,7 +1055,7 @@ private fun JSONObject?.toIntMap(): Map<String, Int> {
     return map
 }
 
-private fun JSONObject.toReminder(): Reminder = Reminder(
+private fun JSONObject.toReminder(checkpointId: String? = null): Reminder = Reminder(
     id = getString("id"),
     deviceId = optString("device_id", ""),
     title = getString("title"),
@@ -671,6 +1065,7 @@ private fun JSONObject.toReminder(): Reminder = Reminder(
     createdAt = optString("created_at", ""),
     sentAt = optNullableString("sent_at"),
     repeat = optNullableString("repeat") ?: "none",
+    checkpointId = checkpointId,
 )
 
 private fun JSONObject.toArtifact(): Artifact = Artifact(
@@ -680,4 +1075,59 @@ private fun JSONObject.toArtifact(): Artifact = Artifact(
     kind = optString("kind", "note").ifBlank { "note" },
     content = optString("content", ""),
     createdAt = optString("created_at", ""),
+)
+
+private fun JSONObject.toSkill(fallbackIndex: Int = 0): Skill {
+    val id = optString("id", "").ifBlank { "skill_$fallbackIndex" }
+    val name = optString("name", "")
+    val title = optString("title", "").ifBlank { name.ifBlank { id } }
+    val markdown = optString("markdown", "")
+    val prompt = optString("prompt", "").ifBlank { markdown }
+    return Skill(
+        id = id,
+        title = title,
+        icon = optString("icon", "skill").ifBlank { "skill" },
+        description = optString("description", ""),
+        sensitivity = optString("sensitivity", "low").ifBlank { "low" },
+        tools = optJSONArray("tools").toStringList(),
+        prompt = prompt,
+        builtin = optBoolean("builtin", true),
+        name = name.ifBlank { title },
+        markdown = markdown.ifBlank { prompt },
+        updatedAt = optString("updated_at", ""),
+    )
+}
+
+private fun JSONObject.toChatThread(): ChatThread = ChatThread(
+    id = optString("id", ""),
+    title = optString("title", "New chat").ifBlank { "New chat" },
+    summary = optString("summary", ""),
+    pinned = optBoolean("pinned", false),
+    messageCount = optInt("message_count", 0),
+    createdAt = optString("created_at", ""),
+    updatedAt = optString("updated_at", ""),
+)
+
+private fun JSONObject.toThreadMessage(): ThreadMessage {
+    val metaObj = optJSONObject("meta")
+    return ThreadMessage(
+        id = optString("id", ""),
+        threadId = optString("thread_id", ""),
+        role = optString("role", "user"),
+        content = optString("content", ""),
+        badge = metaObj?.optNullableString("badge"),
+        route = metaObj?.optNullableString("route"),
+        createdAt = optString("created_at", ""),
+    )
+}
+
+private fun JSONObject.toGoal(): Goal = Goal(
+    id = optString("id", ""),
+    title = optString("title", ""),
+    targetDate = optNullableString("target_date"),
+    progress = optInt("progress", 0).coerceIn(0, 100),
+    notes = optString("notes", ""),
+    done = optBoolean("done", false),
+    createdAt = optString("created_at", ""),
+    updatedAt = optString("updated_at", ""),
 )

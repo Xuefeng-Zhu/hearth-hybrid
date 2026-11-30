@@ -44,6 +44,7 @@ class PrivateMemoryStore(context: Context) {
                             tags = tags,
                             isPrivate = true,
                             updatedAt = obj.optString("updated_at", ""),
+                            kind = obj.optString("kind", "note").ifBlank { "note" },
                         )
                     )
                 }
@@ -53,7 +54,12 @@ class PrivateMemoryStore(context: Context) {
         }
     }
 
-    fun upsert(key: String, value: String, tags: List<String> = emptyList()): List<MemoryNote> {
+    fun upsert(
+        key: String,
+        value: String,
+        tags: List<String> = emptyList(),
+        kind: String = "note",
+    ): List<MemoryNote> {
         val existing = loadAll().toMutableList()
         val note = MemoryNote(
             key = key.trim(),
@@ -61,6 +67,7 @@ class PrivateMemoryStore(context: Context) {
             tags = tags,
             isPrivate = true,
             updatedAt = Instant.now().toString(),
+            kind = kind.trim().lowercase().ifBlank { "note" },
         )
         val idx = existing.indexOfFirst { it.key.equals(note.key, ignoreCase = true) }
         if (idx >= 0) {
@@ -87,6 +94,7 @@ class PrivateMemoryStore(context: Context) {
                     put("value", note.value)
                     put("tags", JSONArray(note.tags))
                     put("updated_at", note.updatedAt)
+                    put("kind", note.kind.ifBlank { "note" })
                 }
             )
         }

@@ -12,14 +12,20 @@ import com.frankzhu.hearthhybrid.assistant.AssistantResult
 import com.frankzhu.hearthhybrid.core.ActualSide
 import com.frankzhu.hearthhybrid.core.GeocodedCity
 import com.frankzhu.hearthhybrid.core.HearthHelpers
+import com.frankzhu.hearthhybrid.core.ToolApprovalProposal
 import com.frankzhu.hearthhybrid.data.Artifact
+import com.frankzhu.hearthhybrid.data.ChatThread
+import com.frankzhu.hearthhybrid.data.FeedSection
+import com.frankzhu.hearthhybrid.data.Goal
 import com.frankzhu.hearthhybrid.data.InboxMessageDetail
 import com.frankzhu.hearthhybrid.data.InboxMessageSummary
 import com.frankzhu.hearthhybrid.data.MemoryNote
 import com.frankzhu.hearthhybrid.data.Reminder
+import com.frankzhu.hearthhybrid.data.ReminderRun
 import com.frankzhu.hearthhybrid.data.RouteLogStats
 import com.frankzhu.hearthhybrid.data.Skill
 import com.frankzhu.hearthhybrid.data.SpriteHttpException
+import com.frankzhu.hearthhybrid.data.ThreadSearchResult
 import com.frankzhu.hearthhybrid.data.TimelineEvent
 import com.frankzhu.hearthhybrid.data.ToolsStatus
 import com.frankzhu.hearthhybrid.data.WeatherResponse
@@ -51,6 +57,9 @@ data class ChatMessage(
     val result: AssistantResult? = null,
     val error: String? = null,
     val createdAtMillis: Long = System.currentTimeMillis(),
+    val fromThread: Boolean = false,
+    val persistedBadge: String? = null,
+    val persistedRoute: String? = null,
 )
 
 enum class EmailDraftStage {
@@ -63,6 +72,28 @@ enum class EmailDraftStage {
 
 data class EmailDraftUiState(
     val stage: EmailDraftStage = EmailDraftStage.PENDING,
+    val statusMessage: String? = null,
+    val isError: Boolean = false,
+)
+
+enum class ApprovalStage {
+    PENDING,
+    APPROVING,
+    APPROVED,
+    DECLINED,
+    FAILED,
+}
+
+data class ApprovalUiState(
+    val stage: ApprovalStage = ApprovalStage.PENDING,
+    val statusMessage: String? = null,
+    val isError: Boolean = false,
+    val checkpointId: String? = null,
+)
+
+data class InboxReplyUiState(
+    val isSending: Boolean = false,
+    val sent: Boolean = false,
     val statusMessage: String? = null,
     val isError: Boolean = false,
 )
@@ -145,9 +176,38 @@ data class HearthUiState(
     val isGeocodingCity: Boolean = false,
     val weatherGeocodeError: String? = null,
     val spriteDeviceLabel: String? = null,
+    val threads: List<ChatThread> = emptyList(),
+    val currentThreadId: String? = null,
+    val currentThreadTitle: String = "Main",
+    val isLoadingThreadMessages: Boolean = false,
+    val threadSearchResults: List<ThreadSearchResult> = emptyList(),
+    val approvalStates: Map<String, ApprovalUiState> = emptyMap(),
+    val reminderRuns: List<ReminderRun> = emptyList(),
+    val isLoadingReminderRuns: Boolean = false,
+    val inboxReplyStates: Map<String, InboxReplyUiState> = emptyMap(),
+    val goals: List<Goal> = emptyList(),
+    val isLoadingGoals: Boolean = false,
+    val feedTopics: List<String> = HearthHelpers.DEFAULT_FEED_TOPICS,
+    val feedSections: List<FeedSection> = emptyList(),
+    val isLoadingFeed: Boolean = false,
 ) {
     val allContextNotes: List<MemoryNote>
         get() = privateNotes + syncedNotes
+
+    val mainThread: ChatThread?
+        get() = threads.firstOrNull { it.title.equals("Main", ignoreCase = true) }
+
+    val sideThreads: List<ChatThread>
+        get() = threads
+            .filter { it.id != mainThread?.id }
+            .sortedWith(
+                compareByDescending<ChatThread> { it.pinned }
+                    .thenByDescending { it.updatedAt }
+            )
+
+    val isMainThreadSelected: Boolean
+        get() = (currentThreadId == null && currentThreadTitle.equals("Main", ignoreCase = true)) ||
+            (mainThread != null && currentThreadId == mainThread?.id)
 
     val derivedRouting: DerivedRoutingSummary
         get() {
@@ -519,6 +579,14 @@ class HearthViewModel(
                 }
                 if (onlineNow) {
                     refreshRouteStatsQuietly()
+                    if (!snapshot.keepOnDevice) {
+                        persistTurnToThreadQuietly(
+                            userText = prompt,
+                            result = result,
+                            initialThreadId = snapshot.currentThreadId,
+                            initialThreadTitle = snapshot.currentThreadTitle,
+                        )
+                    }
                 }
             } catch (t: Throwable) {
                 val friendly = buildErrorMessage(t, snapshot.keepOnDevice, onlineNow)
@@ -748,11 +816,18 @@ class HearthViewModel(
             try {
                 app.spriteClient.undoCheckpoint(checkpointId)
                 _uiState.update { state ->
+                    val approvalId = relatedMessageId?.removePrefix("approval:")
+                        ?.takeIf { relatedMessageId.startsWith("approval:") }
                     state.copy(
-                        savedReplyIds = if (relatedMessageId != null) {
+                        savedReplyIds = if (relatedMessageId != null && approvalId == null) {
                             state.savedReplyIds - relatedMessageId
                         } else {
                             state.savedReplyIds
+                        },
+                        approvalStates = if (approvalId != null) {
+                            state.approvalStates - approvalId
+                        } else {
+                            state.approvalStates
                         },
                         snackbarMessage = HearthSnackbarMessage(message = "Change undone"),
                     )
@@ -822,6 +897,10 @@ class HearthViewModel(
         }
         refreshSkills()
         refreshArtifacts()
+        refreshThreads()
+        refreshReminderRuns()
+        refreshGoals()
+        refreshFeed()
     }
 
     fun refreshWeather() {
@@ -1046,36 +1125,50 @@ class HearthViewModel(
         value: String,
         tagsRaw: String,
         isPrivate: Boolean,
+        kind: String = "note",
     ) {
         val cleanKey = key.trim()
         val cleanValue = value.trim()
         if (cleanKey.isEmpty() || cleanValue.isEmpty()) return
 
+        val cleanKind = HearthHelpers.normalizeMemoryKind(kind)
         val tags = tagsRaw.split(",")
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
         if (isPrivate) {
-            val updated = app.privateMemoryStore.upsert(cleanKey, cleanValue, tags)
+            val updated = app.privateMemoryStore.upsert(
+                key = cleanKey,
+                value = cleanValue,
+                tags = tags,
+                kind = cleanKind,
+            )
             _uiState.update { it.copy(privateNotes = updated) }
             return
         }
 
         viewModelScope.launch {
             try {
-                app.spriteClient.putMemory(
+                val saved = app.spriteClient.putMemory(
                     MemoryNote(
                         key = cleanKey,
                         value = cleanValue,
                         tags = tags,
                         isPrivate = false,
+                        kind = cleanKind,
                     )
                 )
-                refreshSpriteData()
-            } catch (t: Throwable) {
-                _uiState.update {
-                    it.copy(spriteError = "Could not sync note to Sprite: ${t.message}")
+                _uiState.update { state ->
+                    state.copy(
+                        snackbarMessage = HearthSnackbarMessage(
+                            message = "Saved \"${saved.key}\" to ${HearthHelpers.memoryKindLabel(saved.kind)}",
+                            undoCheckpointId = saved.checkpointId,
+                        )
+                    )
                 }
+                refreshSpriteData()
+            } catch (_: Throwable) {
+                // Fail silently on 401/404/network errors to keep UI working
             }
         }
     }
@@ -1097,12 +1190,20 @@ class HearthViewModel(
 
         viewModelScope.launch {
             try {
-                app.spriteClient.createReminder(
+                val created = app.spriteClient.createReminder(
                     title = cleanTitle,
                     body = body.trim(),
                     dueAtIso = dueAtIso,
                     repeat = repeat,
                 )
+                _uiState.update { state ->
+                    state.copy(
+                        snackbarMessage = HearthSnackbarMessage(
+                            message = "Scheduled \"${created.title}\"",
+                            undoCheckpointId = created.checkpointId,
+                        )
+                    )
+                }
                 refreshSpriteData()
             } catch (t: Throwable) {
                 _uiState.update {
@@ -1111,6 +1212,844 @@ class HearthViewModel(
             }
         }
     }
+
+    fun cancelReminder(id: String) {
+        if (id.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val res = app.spriteClient.cancelReminder(id)
+                _uiState.update { state ->
+                    state.copy(
+                        reminders = state.reminders.map { rem ->
+                            if (rem.id == id) rem.copy(status = "cancelled") else rem
+                        },
+                        snackbarMessage = HearthSnackbarMessage(
+                            message = "Reminder cancelled",
+                            undoCheckpointId = res.checkpointId,
+                        ),
+                    )
+                }
+                refreshRemindersAndRunsQuietly()
+                refreshTimelineQuietly()
+            } catch (_: Throwable) {
+                // Fail silently on 401/404/network errors
+            }
+        }
+    }
+
+    fun refreshReminderRuns() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingReminderRuns = true) }
+            try {
+                val runs = app.spriteClient.listReminderRuns(limit = 50)
+                _uiState.update {
+                    it.copy(
+                        reminderRuns = runs,
+                        isLoadingReminderRuns = false,
+                    )
+                }
+            } catch (_: Throwable) {
+                _uiState.update { it.copy(isLoadingReminderRuns = false) }
+            }
+        }
+    }
+
+    private fun refreshRemindersAndRunsQuietly() {
+        viewModelScope.launch {
+            runCatching { app.spriteClient.listReminders() }.onSuccess { list ->
+                _uiState.update { it.copy(reminders = list) }
+            }
+            runCatching { app.spriteClient.listReminderRuns(limit = 50) }.onSuccess { runs ->
+                _uiState.update { it.copy(reminderRuns = runs) }
+            }
+        }
+    }
+
+    /**
+     * Approves a proposed `create_reminder` or `save_memory` tool call ONLY on explicit user tap.
+     */
+    fun approveToolProposal(proposal: ToolApprovalProposal) {
+        val currentStage = _uiState.value.approvalStates[proposal.id]?.stage
+        if (currentStage == ApprovalStage.APPROVING || currentStage == ApprovalStage.APPROVED) {
+            return
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                approvalStates = state.approvalStates + (
+                    proposal.id to ApprovalUiState(
+                        stage = ApprovalStage.APPROVING,
+                        statusMessage = "Saving…",
+                        isError = false,
+                    )
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                when (proposal) {
+                    is ToolApprovalProposal.CreateReminderProposal -> {
+                        val created = app.spriteClient.createReminder(
+                            title = proposal.title,
+                            body = "",
+                            dueAtIso = proposal.dueAt,
+                            repeat = proposal.repeat,
+                        )
+                        val latestTimeline = runCatching { app.spriteClient.listTimeline() }.getOrNull()
+                        val checkpointId = created.checkpointId
+                            ?: latestTimeline?.firstOrNull {
+                                !it.undone && created.id.isNotBlank() && it.entityId == created.id
+                            }?.id
+
+                        _uiState.update { state ->
+                            state.copy(
+                                approvalStates = state.approvalStates + (
+                                    proposal.id to ApprovalUiState(
+                                        stage = ApprovalStage.APPROVED,
+                                        statusMessage = "Scheduled reminder.",
+                                        isError = false,
+                                        checkpointId = checkpointId,
+                                    )
+                                ),
+                                timelineEvents = latestTimeline ?: state.timelineEvents,
+                                snackbarMessage = HearthSnackbarMessage(
+                                    message = "Scheduled \"${created.title}\"",
+                                    undoCheckpointId = checkpointId,
+                                    relatedMessageId = "approval:${proposal.id}",
+                                ),
+                            )
+                        }
+                        refreshRemindersAndRunsQuietly()
+                    }
+
+                    is ToolApprovalProposal.SaveMemoryProposal -> {
+                        val cleanKind = HearthHelpers.normalizeMemoryKind(proposal.kind)
+                        val saved = app.spriteClient.putMemory(
+                            MemoryNote(
+                                key = proposal.key,
+                                value = proposal.value,
+                                kind = cleanKind,
+                                isPrivate = false,
+                            )
+                        )
+                        val latestTimeline = runCatching { app.spriteClient.listTimeline() }.getOrNull()
+                        val checkpointId = saved.checkpointId
+                            ?: latestTimeline?.firstOrNull {
+                                !it.undone && saved.key.isNotBlank() && it.entityId == saved.key
+                            }?.id
+                        val kindLabel = HearthHelpers.memoryKindLabel(saved.kind)
+
+                        _uiState.update { state ->
+                            state.copy(
+                                approvalStates = state.approvalStates + (
+                                    proposal.id to ApprovalUiState(
+                                        stage = ApprovalStage.APPROVED,
+                                        statusMessage = "Saved to $kindLabel.",
+                                        isError = false,
+                                        checkpointId = checkpointId,
+                                    )
+                                ),
+                                timelineEvents = latestTimeline ?: state.timelineEvents,
+                                snackbarMessage = HearthSnackbarMessage(
+                                    message = "Saved \"${saved.key}\" to $kindLabel",
+                                    undoCheckpointId = checkpointId,
+                                    relatedMessageId = "approval:${proposal.id}",
+                                ),
+                            )
+                        }
+                        runCatching { app.spriteClient.listMemory() }.onSuccess { notes ->
+                            _uiState.update { it.copy(syncedNotes = notes) }
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+                _uiState.update { state ->
+                    state.copy(
+                        approvalStates = state.approvalStates + (
+                            proposal.id to ApprovalUiState(
+                                stage = ApprovalStage.FAILED,
+                                statusMessage = "Could not save right now.",
+                                isError = true,
+                            )
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun declineToolProposal(proposalId: String) {
+        _uiState.update { state ->
+            state.copy(
+                approvalStates = state.approvalStates + (
+                    proposalId to ApprovalUiState(
+                        stage = ApprovalStage.DECLINED,
+                        statusMessage = "Declined — nothing was saved.",
+                        isError = false,
+                    )
+                )
+            )
+        }
+    }
+
+    fun undoApproval(proposalId: String, checkpointId: String) {
+        undoSnackbarAction(
+            checkpointId = checkpointId,
+            relatedMessageId = "approval:$proposalId",
+        )
+    }
+
+    /**
+     * Sends a reply to an Inbox message ONLY from an explicit user tap on Send (`confirmed = true`).
+     */
+    fun sendInboxReply(messageId: String, text: String) {
+        val cleanText = text.trim()
+        if (messageId.isBlank() || cleanText.isEmpty() || !_uiState.value.showEmail) return
+        val existing = _uiState.value.inboxReplyStates[messageId]
+        if (existing?.isSending == true) return
+
+        _uiState.update { state ->
+            state.copy(
+                inboxReplyStates = state.inboxReplyStates + (
+                    messageId to InboxReplyUiState(
+                        isSending = true,
+                        sent = false,
+                        statusMessage = "Sending reply…",
+                        isError = false,
+                    )
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                val res = app.spriteClient.replyInboxMessage(
+                    messageId = messageId,
+                    text = cleanText,
+                    confirmed = true,
+                )
+                if (res.sent) {
+                    _uiState.update { state ->
+                        state.copy(
+                            inboxReplyStates = state.inboxReplyStates + (
+                                messageId to InboxReplyUiState(
+                                    isSending = false,
+                                    sent = true,
+                                    statusMessage = "Reply sent.",
+                                    isError = false,
+                                )
+                            ),
+                            snackbarMessage = HearthSnackbarMessage(message = "Reply sent"),
+                        )
+                    }
+                    refreshTimelineQuietly()
+                } else {
+                    _uiState.update { state ->
+                        state.copy(
+                            inboxReplyStates = state.inboxReplyStates + (
+                                messageId to InboxReplyUiState(
+                                    isSending = false,
+                                    sent = false,
+                                    statusMessage = "Reply was not sent.",
+                                    isError = true,
+                                )
+                            )
+                        )
+                    }
+                }
+            } catch (err: SpriteHttpException) {
+                val msg = if (err.statusCode == 403) {
+                    "Email is turned off on this server"
+                } else {
+                    "Could not send reply right now."
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        inboxReplyStates = state.inboxReplyStates + (
+                            messageId to InboxReplyUiState(
+                                isSending = false,
+                                sent = false,
+                                statusMessage = msg,
+                                isError = true,
+                            )
+                        )
+                    )
+                }
+            } catch (_: Throwable) {
+                _uiState.update { state ->
+                    state.copy(
+                        inboxReplyStates = state.inboxReplyStates + (
+                            messageId to InboxReplyUiState(
+                                isSending = false,
+                                sent = false,
+                                statusMessage = "Could not send reply right now.",
+                                isError = true,
+                            )
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun createSkill(title: String, description: String, prompt: String) {
+        val cleanTitle = title.trim()
+        val cleanPrompt = prompt.trim()
+        if (cleanTitle.isEmpty() || cleanPrompt.isEmpty()) return
+
+        viewModelScope.launch {
+            try {
+                val saved = app.spriteClient.createSkill(
+                    title = cleanTitle,
+                    description = description.trim(),
+                    prompt = cleanPrompt,
+                )
+                _uiState.update { state ->
+                    val updatedList = listOf(saved.skill) + state.skills.filterNot { it.id == saved.skill.id }
+                    state.copy(
+                        skills = updatedList,
+                        snackbarMessage = HearthSnackbarMessage(
+                            message = "Created skill \"${saved.skill.title}\"",
+                            undoCheckpointId = saved.checkpointId,
+                        ),
+                    )
+                }
+                refreshSkillsQuietly()
+                refreshTimelineQuietly()
+            } catch (_: Throwable) {
+                // Fail silently on 401/404/network errors
+            }
+        }
+    }
+
+    fun updateSkill(id: String, title: String, description: String, prompt: String) {
+        val cleanTitle = title.trim()
+        val cleanPrompt = prompt.trim()
+        if (id.isBlank() || cleanTitle.isEmpty() || cleanPrompt.isEmpty()) return
+
+        viewModelScope.launch {
+            try {
+                val saved = app.spriteClient.updateSkill(
+                    id = id,
+                    title = cleanTitle,
+                    description = description.trim(),
+                    prompt = cleanPrompt,
+                )
+                _uiState.update { state ->
+                    state.copy(
+                        skills = state.skills.map { if (it.id == id) saved.skill else it },
+                        snackbarMessage = HearthSnackbarMessage(
+                            message = "Updated skill \"${saved.skill.title}\"",
+                            undoCheckpointId = saved.checkpointId,
+                        ),
+                    )
+                }
+                refreshSkillsQuietly()
+                refreshTimelineQuietly()
+            } catch (_: Throwable) {
+                // Fail silently on 401/404/network errors
+            }
+        }
+    }
+
+    fun deleteSkill(id: String) {
+        if (id.isBlank()) return
+        _uiState.update { state ->
+            state.copy(skills = state.skills.filterNot { it.id == id })
+        }
+        viewModelScope.launch {
+            try {
+                val res = app.spriteClient.deleteSkill(id)
+                _uiState.update { state ->
+                    state.copy(
+                        snackbarMessage = HearthSnackbarMessage(
+                            message = "Skill deleted",
+                            undoCheckpointId = res.checkpointId,
+                        )
+                    )
+                }
+                refreshTimelineQuietly()
+            } catch (_: Throwable) {
+                // Fail silently on 401/404/network errors
+            }
+        }
+    }
+
+    private fun refreshSkillsQuietly() {
+        viewModelScope.launch {
+            runCatching { app.spriteClient.skills() }.onSuccess { list ->
+                _uiState.update { it.copy(skills = list, skillsError = null) }
+            }
+        }
+    }
+
+    fun refreshThreads() {
+        viewModelScope.launch {
+            try {
+                val list = app.spriteClient.listThreads()
+                val snapshot = _uiState.value
+                val mainFromServer = list.firstOrNull { it.title.equals("Main", ignoreCase = true) }
+                val activeId = snapshot.currentThreadId
+                val updatedActiveTitle = if (activeId != null) {
+                    list.firstOrNull { it.id == activeId }?.title ?: snapshot.currentThreadTitle
+                } else {
+                    snapshot.currentThreadTitle
+                }
+                val shouldAttachMain = activeId == null &&
+                    snapshot.currentThreadTitle.equals("Main", ignoreCase = true) &&
+                    mainFromServer != null
+
+                _uiState.update { state ->
+                    state.copy(
+                        threads = list,
+                        currentThreadId = if (shouldAttachMain) mainFromServer!!.id else state.currentThreadId,
+                        currentThreadTitle = if (shouldAttachMain) "Main" else updatedActiveTitle,
+                    )
+                }
+
+                if (shouldAttachMain && mainFromServer != null) {
+                    val hasLocalTurns = _uiState.value.messages.any {
+                        it.isUser || it.result != null || it.error != null || it.fromThread
+                    }
+                    if (!hasLocalTurns) {
+                        loadThreadMessagesIntoChat(mainFromServer.id, fallbackTitle = "Main")
+                    }
+                }
+            } catch (_: Throwable) {
+                // Fail silently on 401/404/network errors
+            }
+        }
+    }
+
+    fun selectMainThread() {
+        val main = _uiState.value.mainThread
+        if (main != null) {
+            selectThread(main)
+        } else {
+            _uiState.update {
+                it.copy(
+                    currentThreadId = null,
+                    currentThreadTitle = "Main",
+                    messages = defaultWelcomeMessages(),
+                    threadSearchResults = emptyList(),
+                    isLoadingThreadMessages = false,
+                )
+            }
+        }
+    }
+
+    fun selectThread(thread: ChatThread) {
+        if (thread.id.isBlank()) {
+            selectMainThread()
+            return
+        }
+        _uiState.update {
+            it.copy(
+                currentThreadId = thread.id,
+                currentThreadTitle = thread.title.ifBlank { "Chat" },
+                isLoadingThreadMessages = true,
+                threadSearchResults = emptyList(),
+            )
+        }
+        viewModelScope.launch {
+            loadThreadMessagesIntoChat(thread.id, fallbackTitle = thread.title.ifBlank { "Chat" })
+        }
+    }
+
+    fun selectThreadById(threadId: String, fallbackTitle: String = "Chat") {
+        val existing = _uiState.value.threads.firstOrNull { it.id == threadId }
+        if (existing != null) {
+            selectThread(existing)
+        } else {
+            selectThread(ChatThread(id = threadId, title = fallbackTitle))
+        }
+    }
+
+    private suspend fun loadThreadMessagesIntoChat(threadId: String, fallbackTitle: String) {
+        try {
+            val resp = app.spriteClient.listThreadMessages(threadId)
+            val mapped = resp.messages.map { tm ->
+                val epochMillis = runCatching { Instant.parse(tm.createdAt).toEpochMilli() }.getOrNull()
+                    ?: System.currentTimeMillis()
+                ChatMessage(
+                    id = tm.id.ifBlank { UUID.randomUUID().toString() },
+                    isUser = tm.role.equals("user", ignoreCase = true),
+                    text = tm.content,
+                    createdAtMillis = epochMillis,
+                    fromThread = true,
+                    persistedBadge = tm.badge,
+                    persistedRoute = tm.route,
+                )
+            }
+            _uiState.update { state ->
+                if (state.currentThreadId != threadId) {
+                    state
+                } else {
+                    state.copy(
+                        messages = mapped.ifEmpty { defaultWelcomeMessages() },
+                        currentThreadTitle = resp.thread?.title?.ifBlank { fallbackTitle } ?: fallbackTitle,
+                        isLoadingThreadMessages = false,
+                    )
+                }
+            }
+        } catch (_: Throwable) {
+            _uiState.update { state ->
+                if (state.currentThreadId != threadId) {
+                    state
+                } else {
+                    state.copy(
+                        messages = defaultWelcomeMessages(),
+                        isLoadingThreadMessages = false,
+                    )
+                }
+            }
+        }
+    }
+
+    fun startNewChat() {
+        _uiState.update {
+            it.copy(
+                currentThreadId = null,
+                currentThreadTitle = "New chat",
+                messages = defaultWelcomeMessages(),
+                threadSearchResults = emptyList(),
+                isLoadingThreadMessages = false,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val created = app.spriteClient.createThread(title = "New chat")
+                _uiState.update { state ->
+                    val stillInFreshNewChat = state.currentThreadId == null &&
+                        state.currentThreadTitle == "New chat"
+                    state.copy(
+                        currentThreadId = if (stillInFreshNewChat) created.id else state.currentThreadId,
+                        currentThreadTitle = if (stillInFreshNewChat) {
+                            created.title.ifBlank { "New chat" }
+                        } else {
+                            state.currentThreadTitle
+                        },
+                        threads = listOf(created) + state.threads.filterNot { it.id == created.id },
+                    )
+                }
+            } catch (_: Throwable) {
+                // Offline or 401/404: keep working locally; sendMessage creates lazily when online.
+            }
+        }
+    }
+
+    fun renameThread(threadId: String, newTitle: String) {
+        val clean = newTitle.trim().take(120)
+        if (threadId.isBlank() || clean.isEmpty()) return
+        _uiState.update { state ->
+            state.copy(
+                threads = state.threads.map { if (it.id == threadId) it.copy(title = clean) else it },
+                currentThreadTitle = if (state.currentThreadId == threadId) clean else state.currentThreadTitle,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val updated = app.spriteClient.updateThread(id = threadId, title = clean)
+                _uiState.update { state ->
+                    state.copy(
+                        threads = state.threads.map { if (it.id == threadId) updated else it },
+                        currentThreadTitle = if (state.currentThreadId == threadId) updated.title else state.currentThreadTitle,
+                    )
+                }
+            } catch (_: Throwable) {
+                // Fail silently
+            }
+        }
+    }
+
+    fun togglePinThread(thread: ChatThread) {
+        if (thread.id.isBlank()) return
+        val nextPinned = !thread.pinned
+        _uiState.update { state ->
+            state.copy(
+                threads = state.threads.map { if (it.id == thread.id) it.copy(pinned = nextPinned) else it },
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val updated = app.spriteClient.updateThread(id = thread.id, pinned = nextPinned)
+                _uiState.update { state ->
+                    state.copy(
+                        threads = state.threads.map { if (it.id == thread.id) updated else it },
+                    )
+                }
+            } catch (_: Throwable) {
+                // Fail silently
+            }
+        }
+    }
+
+    fun deleteThread(threadId: String) {
+        if (threadId.isBlank()) return
+        val wasActive = _uiState.value.currentThreadId == threadId
+        val remainingMain = _uiState.value.threads.firstOrNull {
+            it.id != threadId && it.title.equals("Main", ignoreCase = true)
+        }
+        _uiState.update { state ->
+            state.copy(
+                threads = state.threads.filterNot { it.id == threadId },
+                currentThreadId = if (wasActive) remainingMain?.id else state.currentThreadId,
+                currentThreadTitle = if (wasActive) "Main" else state.currentThreadTitle,
+                messages = if (wasActive) defaultWelcomeMessages() else state.messages,
+            )
+        }
+        viewModelScope.launch {
+            if (wasActive && remainingMain != null) {
+                loadThreadMessagesIntoChat(remainingMain.id, fallbackTitle = "Main")
+            }
+            try {
+                val res = app.spriteClient.deleteThread(threadId)
+                _uiState.update { state ->
+                    state.copy(
+                        snackbarMessage = HearthSnackbarMessage(
+                            message = "Chat deleted",
+                            undoCheckpointId = res.checkpointId,
+                        )
+                    )
+                }
+                refreshTimelineQuietly()
+            } catch (_: Throwable) {
+                // Fail silently
+            }
+        }
+    }
+
+    fun searchThreads(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            _uiState.update { it.copy(threadSearchResults = emptyList()) }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val hits = app.spriteClient.searchThreads(clean)
+                _uiState.update { it.copy(threadSearchResults = hits) }
+            } catch (_: Throwable) {
+                _uiState.update { it.copy(threadSearchResults = emptyList()) }
+            }
+        }
+    }
+
+    private fun persistTurnToThreadQuietly(
+        userText: String,
+        result: AssistantResult,
+        initialThreadId: String?,
+        initialThreadTitle: String,
+    ) {
+        viewModelScope.launch {
+            try {
+                var threadId = initialThreadId ?: _uiState.value.currentThreadId
+                if (threadId.isNullOrBlank()) {
+                    val existingMain = if (initialThreadTitle.equals("Main", ignoreCase = true)) {
+                        _uiState.value.mainThread
+                    } else {
+                        null
+                    }
+                    if (existingMain != null) {
+                        threadId = existingMain.id
+                        _uiState.update { state ->
+                            if (state.currentThreadId == null && state.currentThreadTitle.equals("Main", ignoreCase = true)) {
+                                state.copy(currentThreadId = existingMain.id)
+                            } else {
+                                state
+                            }
+                        }
+                    } else {
+                        val created = app.spriteClient.createThread(
+                            title = initialThreadTitle.ifBlank { "Main" },
+                        )
+                        threadId = created.id
+                        _uiState.update { state ->
+                            val stillSameUnpersistedChat = state.currentThreadId == null &&
+                                state.currentThreadTitle == initialThreadTitle
+                            state.copy(
+                                currentThreadId = if (stillSameUnpersistedChat) created.id else state.currentThreadId,
+                                threads = listOf(created) + state.threads.filterNot { it.id == created.id },
+                            )
+                        }
+                    }
+                }
+                if (threadId.isNotBlank()) {
+                    app.spriteClient.addThreadMessage(
+                        threadId = threadId,
+                        role = "user",
+                        content = userText,
+                    )
+                    app.spriteClient.addThreadMessage(
+                        threadId = threadId,
+                        role = "assistant",
+                        content = result.text,
+                        meta = mapOf(
+                            "badge" to result.badge,
+                            "route" to result.routeDecision.route.wireValue,
+                        ),
+                    )
+                    refreshThreads()
+                }
+            } catch (_: Throwable) {
+                // Fail silently on 401/404/network errors to keep Chat UI working.
+            }
+        }
+    }
+
+    fun refreshGoals() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingGoals = true) }
+            try {
+                val list = app.spriteClient.listGoals()
+                _uiState.update {
+                    it.copy(
+                        goals = list,
+                        isLoadingGoals = false,
+                    )
+                }
+            } catch (_: Throwable) {
+                _uiState.update { it.copy(isLoadingGoals = false) }
+            }
+        }
+    }
+
+    fun addGoal(title: String, targetDate: String? = null) {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return
+        val cleanTarget = targetDate?.trim()?.takeIf { it.isNotEmpty() }
+
+        viewModelScope.launch {
+            try {
+                val saved = app.spriteClient.createGoal(
+                    title = cleanTitle,
+                    targetDate = cleanTarget,
+                    progress = 0,
+                )
+                _uiState.update { state ->
+                    state.copy(
+                        goals = listOf(saved.goal) + state.goals.filterNot { it.id == saved.goal.id },
+                        snackbarMessage = HearthSnackbarMessage(
+                            message = "Added goal \"${saved.goal.title}\"",
+                            undoCheckpointId = saved.checkpointId,
+                        ),
+                    )
+                }
+                refreshGoals()
+                refreshTimelineQuietly()
+            } catch (_: Throwable) {
+                // Fail silently on 401/404/network errors
+            }
+        }
+    }
+
+    fun incrementGoalProgress(goal: Goal) {
+        if (goal.id.isBlank()) return
+        val nextProgress = (goal.progress + 10).coerceIn(0, 100)
+        val nextDone = goal.done || nextProgress >= 100
+        _uiState.update { state ->
+            state.copy(
+                goals = state.goals.map {
+                    if (it.id == goal.id) it.copy(progress = nextProgress, done = nextDone) else it
+                }
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val saved = app.spriteClient.updateGoal(
+                    id = goal.id,
+                    progress = nextProgress,
+                    done = nextDone,
+                )
+                _uiState.update { state ->
+                    state.copy(
+                        goals = state.goals.map { if (it.id == goal.id) saved.goal else it }
+                    )
+                }
+            } catch (_: Throwable) {
+                // Fail silently
+            }
+        }
+    }
+
+    fun toggleGoalDone(goal: Goal) {
+        if (goal.id.isBlank()) return
+        val nextDone = !goal.done
+        val nextProgress = if (nextDone) 100 else goal.progress.coerceAtMost(90)
+        _uiState.update { state ->
+            state.copy(
+                goals = state.goals.map {
+                    if (it.id == goal.id) it.copy(done = nextDone, progress = nextProgress) else it
+                }
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val saved = app.spriteClient.updateGoal(
+                    id = goal.id,
+                    progress = nextProgress,
+                    done = nextDone,
+                )
+                _uiState.update { state ->
+                    state.copy(
+                        goals = state.goals.map { if (it.id == goal.id) saved.goal else it }
+                    )
+                }
+            } catch (_: Throwable) {
+                // Fail silently
+            }
+        }
+    }
+
+    fun deleteGoal(id: String) {
+        if (id.isBlank()) return
+        _uiState.update { state ->
+            state.copy(goals = state.goals.filterNot { it.id == id })
+        }
+        viewModelScope.launch {
+            try {
+                val res = app.spriteClient.deleteGoal(id)
+                _uiState.update { state ->
+                    state.copy(
+                        snackbarMessage = HearthSnackbarMessage(
+                            message = "Goal deleted",
+                            undoCheckpointId = res.checkpointId,
+                        )
+                    )
+                }
+                refreshTimelineQuietly()
+            } catch (_: Throwable) {
+                // Fail silently
+            }
+        }
+    }
+
+    fun refreshFeed(topics: List<String> = _uiState.value.feedTopics) {
+        val cleanTopics = topics.map { it.trim() }.filter { it.isNotEmpty() }.take(4)
+            .ifEmpty { HearthHelpers.DEFAULT_FEED_TOPICS }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingFeed = true, feedTopics = cleanTopics) }
+            try {
+                val sections = app.spriteClient.feed(cleanTopics)
+                _uiState.update {
+                    it.copy(
+                        feedSections = sections,
+                        isLoadingFeed = false,
+                    )
+                }
+            } catch (_: Throwable) {
+                _uiState.update { it.copy(isLoadingFeed = false) }
+            }
+        }
+    }
+
+    private fun defaultWelcomeMessages(): List<ChatMessage> = listOf(
+        ChatMessage(
+            isUser = false,
+            text = "Hi, I'm Ember — your private household helper. Every message shows where it ran: private details stay on your phone, while complex requests are redacted on device before calling Gemini in the cloud.",
+        )
+    )
 
     fun prepReminderOnDevice(reminder: Reminder) {
         _uiState.update {

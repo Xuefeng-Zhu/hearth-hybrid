@@ -1,11 +1,17 @@
 package com.frankzhu.hearthhybrid.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,8 +26,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,6 +43,8 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -38,6 +53,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,13 +65,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.frankzhu.hearthhybrid.data.ChatThread
 import com.frankzhu.hearthhybrid.ui.components.EmberMascot
 import com.frankzhu.hearthhybrid.ui.components.EmberPose
 import com.frankzhu.hearthhybrid.ui.components.HearthIcons
@@ -153,6 +172,7 @@ fun HearthRootScreen(viewModel: HearthViewModel) {
     val colors = HearthTheme.colors
     var currentDestination by rememberSaveable { mutableStateOf(HearthDestination.HOME) }
     var pendingChatDraft by rememberSaveable { mutableStateOf<String?>(null) }
+    var renamingThread by remember { mutableStateOf<ChatThread?>(null) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -280,6 +300,89 @@ fun HearthRootScreen(viewModel: HearthViewModel) {
                                     selectedTextColor = colors.selectionText,
                                     unselectedTextColor = colors.text,
                                 ),
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        HorizontalDivider(thickness = 1.dp, color = colors.border)
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Chats",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.muted,
+                            )
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        viewModel.startNewChat()
+                                        currentDestination = HearthDestination.CHAT
+                                        scope.launch { drawerState.close() }
+                                    },
+                                color = colors.accentLight,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, colors.secondaryButtonBorder),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = "New chat",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.actionText,
+                                    )
+                                }
+                            }
+                        }
+
+                        val mainSelected = currentDestination == HearthDestination.CHAT && state.isMainThreadSelected
+                        DrawerChatThreadRow(
+                            title = "Main",
+                            pinned = state.mainThread?.pinned == true,
+                            selected = mainSelected,
+                            onClick = {
+                                viewModel.selectMainThread()
+                                currentDestination = HearthDestination.CHAT
+                                scope.launch { drawerState.close() }
+                            },
+                            onRename = state.mainThread?.let { mt -> { renamingThread = mt } },
+                            onTogglePin = state.mainThread?.let { mt -> { viewModel.togglePinThread(mt) } },
+                            onDelete = state.mainThread?.let { mt -> { viewModel.deleteThread(mt.id) } },
+                        )
+
+                        state.sideThreads.forEach { thread ->
+                            val isThreadSelected = currentDestination == HearthDestination.CHAT &&
+                                state.currentThreadId == thread.id
+                            DrawerChatThreadRow(
+                                title = thread.title.ifBlank { "New chat" },
+                                pinned = thread.pinned,
+                                selected = isThreadSelected,
+                                onClick = {
+                                    viewModel.selectThread(thread)
+                                    currentDestination = HearthDestination.CHAT
+                                    scope.launch { drawerState.close() }
+                                },
+                                onRename = { renamingThread = thread },
+                                onTogglePin = { viewModel.togglePinThread(thread) },
+                                onDelete = { viewModel.deleteThread(thread.id) },
                             )
                         }
                     }
@@ -453,6 +556,12 @@ fun HearthRootScreen(viewModel: HearthViewModel) {
                         onRefreshData = viewModel::refreshSpriteData,
                         onRefreshWeather = viewModel::refreshWeather,
                         onRefreshInbox = viewModel::refreshInbox,
+                        onAddGoal = viewModel::addGoal,
+                        onIncrementGoal = viewModel::incrementGoalProgress,
+                        onToggleGoalDone = viewModel::toggleGoalDone,
+                        onDeleteGoal = viewModel::deleteGoal,
+                        onRefreshGoals = viewModel::refreshGoals,
+                        onRefreshFeed = { viewModel.refreshFeed() },
                     )
 
                     HearthDestination.CHAT -> ChatScreen(
@@ -462,8 +571,13 @@ fun HearthRootScreen(viewModel: HearthViewModel) {
                         onOpenWhySheet = viewModel::openWhySheet,
                         onSendEmailDraft = viewModel::sendEmailDraft,
                         onCancelEmailDraft = viewModel::cancelEmailDraft,
+                        onApproveProposal = viewModel::approveToolProposal,
+                        onDeclineProposal = viewModel::declineToolProposal,
+                        onUndoApproval = viewModel::undoApproval,
                         onSaveReply = viewModel::saveReplyAsArtifact,
                         onOpenArtifacts = { currentDestination = HearthDestination.ARTIFACTS },
+                        onSearchThreads = viewModel::searchThreads,
+                        onSelectSearchThread = viewModel::selectThreadById,
                         pendingDraft = pendingChatDraft,
                         onConsumePendingDraft = { pendingChatDraft = null },
                     )
@@ -475,15 +589,18 @@ fun HearthRootScreen(viewModel: HearthViewModel) {
                             currentDestination = HearthDestination.CHAT
                             viewModel.askAboutInboxMessage(summary)
                         },
+                        onSendReply = viewModel::sendInboxReply,
                         onRefresh = viewModel::refreshInbox,
                     )
 
                     HearthDestination.REMINDERS -> RemindersScreen(
                         state = state,
                         onCreateReminder = viewModel::createReminder,
+                        onCancelReminder = viewModel::cancelReminder,
                         onPrepOnDevice = viewModel::prepReminderOnDevice,
                         onDismissPrep = viewModel::dismissReminderPrep,
                         onRefresh = viewModel::refreshSpriteData,
+                        onRefreshHistory = viewModel::refreshReminderRuns,
                     )
 
                     HearthDestination.MEMORY -> MemoryScreen(
@@ -502,11 +619,15 @@ fun HearthRootScreen(viewModel: HearthViewModel) {
                     HearthDestination.SKILLS -> SkillsScreen(
                         state = state,
                         onRunSkill = { prompt ->
+                            viewModel.startNewChat()
                             if (prompt.isNotBlank()) {
                                 pendingChatDraft = prompt
                             }
                             currentDestination = HearthDestination.CHAT
                         },
+                        onCreateSkill = viewModel::createSkill,
+                        onUpdateSkill = viewModel::updateSkill,
+                        onDeleteSkill = viewModel::deleteSkill,
                         onRefresh = viewModel::refreshSkills,
                     )
 
@@ -533,4 +654,195 @@ fun HearthRootScreen(viewModel: HearthViewModel) {
             onDismiss = viewModel::dismissWhySheet,
         )
     }
+
+    renamingThread?.let { target ->
+        RenameThreadDialog(
+            initialTitle = target.title,
+            onDismiss = { renamingThread = null },
+            onConfirm = { updatedTitle ->
+                viewModel.renameThread(target.id, updatedTitle)
+                renamingThread = null
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DrawerChatThreadRow(
+    title: String,
+    pinned: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onRename: (() -> Unit)? = null,
+    onTogglePin: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
+) {
+    val colors = HearthTheme.colors
+    var menuExpanded by remember { mutableStateOf(false) }
+    val hasContextMenu = onRename != null || onTogglePin != null || onDelete != null
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = if (hasContextMenu) {
+                        { menuExpanded = true }
+                    } else {
+                        null
+                    },
+                ),
+            color = if (selected) colors.navActive else Color.Transparent,
+            shape = RoundedCornerShape(10.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = if (selected) HearthIcons.MessageSelected else HearthIcons.Message,
+                    contentDescription = null,
+                    tint = if (selected) colors.accent else colors.muted,
+                    modifier = Modifier.size(17.dp),
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (selected) colors.selectionText else colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (pinned) {
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = "Pinned",
+                        tint = colors.accent,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                if (hasContextMenu) {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            imageVector = HearthIcons.OverflowDots,
+                            contentDescription = "Chat options",
+                            tint = colors.muted,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (hasContextMenu) {
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+                containerColor = colors.paper,
+            ) {
+                if (onRename != null) {
+                    DropdownMenuItem(
+                        text = { Text("Rename", color = colors.text) },
+                        onClick = {
+                            menuExpanded = false
+                            onRename()
+                        },
+                    )
+                }
+                if (onTogglePin != null) {
+                    DropdownMenuItem(
+                        text = { Text(if (pinned) "Unpin" else "Pin", color = colors.text) },
+                        onClick = {
+                            menuExpanded = false
+                            onTogglePin()
+                        },
+                    )
+                }
+                if (onDelete != null) {
+                    DropdownMenuItem(
+                        text = { Text("Delete", color = colors.dangerFg) },
+                        onClick = {
+                            menuExpanded = false
+                            onDelete()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RenameThreadDialog(
+    initialTitle: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    val colors = HearthTheme.colors
+    var title by remember(initialTitle) { mutableStateOf(initialTitle) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.paper,
+        titleContentColor = colors.text,
+        textContentColor = colors.text,
+        shape = RoundedCornerShape(16.dp),
+        title = {
+            Text(
+                text = "Rename chat",
+                style = MaterialTheme.typography.headlineSmall,
+                color = colors.text,
+            )
+        },
+        text = {
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Title") },
+                singleLine = true,
+                shape = RoundedCornerShape(8.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = colors.focus,
+                    unfocusedBorderColor = colors.fieldEdge,
+                    focusedLabelColor = colors.accent,
+                    unfocusedLabelColor = colors.muted,
+                    cursorColor = colors.accent,
+                    focusedContainerColor = colors.fieldSurface,
+                    unfocusedContainerColor = colors.fieldSurface,
+                    focusedTextColor = colors.text,
+                    unfocusedTextColor = colors.text,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(title) },
+                enabled = title.isNotBlank(),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accentFill,
+                    contentColor = colors.onSolid,
+                ),
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = colors.muted)
+            }
+        },
+    )
 }
