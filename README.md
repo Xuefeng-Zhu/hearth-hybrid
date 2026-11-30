@@ -1,240 +1,129 @@
 # Hearth Hybrid
 
-**A private household helper that decides, in front of you, where each thought runs.**
+Hearth Hybrid is a personal AI assistant that helps you organize your day. Save a private note, set an appointment reminder or ask Ember for a weekend itinerary.
 
-Hearth Hybrid ("Ember") helps a busy parent with household notes, reminders and planning. Every request is classified **on the device** first. Private, simple things never leave the device. Heavy planning goes to cloud Gemini. Complex requests that contain private details are **redacted on the device**, sent to the cloud with placeholders, and the real details are put back in on the device. Every reply carries a route badge so you can see what happened:
+Ember checks each chat request on the device before deciding where to answer it. Simple private requests stay local when an on-device model is ready. More involved requests can use cloud Gemini, with supported sensitive details replaced locally before the request leaves the device. Open **Why?** on a reply to see the matched rule, reported inference side and any redacted prompt body.
 
-| Badge | Meaning |
-| --- | --- |
-| **On device** | Ran on the on-device model (Gemini Nano in Chrome/Android, Apple Foundation Models on iOS) |
-| **Cloud** | Ran on cloud Gemini |
-| **Redacted → Cloud** | Names, health terms, money, addresses, phones and emails were swapped for placeholders on the device before the cloud call, then restored locally |
-| **Offline fallback** | No network; answered on the device |
-
-Tap **Why?** on any reply to see the classifier signals, the routing rule that fired, where it ran, and (for redacted replies) the exact prompt that left the device.
-
-Memory notes marked **private** stay on the device and are never synced (Android: AndroidKeyStore AES-256-GCM; iOS: complete file protection; web: browser localStorage). The backend rejects any note marked private with `400`.
-
-All AI inference goes through **Firebase AI Logic** hybrid inference on three clients:
-
-- **Chrome web** (desktop Chrome built-in AI) — Firebase JS SDK `firebase/ai`
-- **Android** (Gemini Nano via AICore) — `firebase-ai` + `firebase-ai-ondevice`, Kotlin + Jetpack Compose
-- **iOS** (Apple Foundation Models / Apple Intelligence) — `FirebaseAILogic`, SwiftUI
-
-All three share one small **stdlib-Python "Sprite" backend** for non-private memory sync, reminders, timeline/undo and anonymous routing stats. **The backend makes no LLM calls at all** — a unit test fails the build if any model SDK or model endpoint appears in `server/`.
-
-Built for **#BuildHybridAI 2026**.
-
----
+Built for **#BuildHybridAI 2026** with Firebase AI Logic and Firebase App Check on Chrome, Android and iOS.
 
 ## Architecture
 
-```text
- ┌──────────── Client (Chrome / Android / iOS) ─────────────────────────────┐
- │                                                                           │
- │  user message ──► classifier (ONLY_ON_DEVICE)                             │
- │                     │  {sensitive, complexity, needs_world_knowledge}     │
- │                     │  (if on-device model unavailable → local regex/     │
- │                     │   keyword classifier; never a cloud call)           │
- │                     ▼                                                     │
- │               shared router (shared/routing-policy.json, first match wins)│
- │        ┌──────────┬──────────────┬──────────────────────┬──────────┐      │
- │        ▼          ▼              ▼                      ▼          │      │
- │     local       hybrid         cloud          redact_then_cloud    │      │
- │  ONLY_ON_     PREFER_ON_     PREFER_IN_     redact on device ──►   │      │
- │   DEVICE        DEVICE         CLOUD        cloud ──► re-insert    │      │
- │        └──────────┴──────────────┴──────────────────────┘          │      │
- │                     ▼                                                     │
- │      reply + route badge (from the side that actually ran)                │
- │                                                                           │
- │  Private memory notes: stored on the device only, never synced           │
- └───────────────────────────────┬───────────────────────────────────────────┘
-                                 │ HTTPS, bearer device token (+ App Check header)
-                                 ▼
- ┌──────────── Sprite backend (server/, Python 3.12 stdlib + SQLite) ───────┐
- │  /v1/devices  /v1/memory (non-private only; private → 400)               │
- │  /v1/reminders + scheduler  /v1/timeline + undo  /v1/route-log (stats)   │
- │  NO model calls (enforced by tests/test_no_model_calls.py)               │
- └──────────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart LR
+    U["Prompt in Chrome, Android or iOS"] --> C["Firebase AI Logic classifier<br/>ONLY_ON_DEVICE"]
+    C --> R["Shared first-match router<br/>Local regex fallback if the classifier fails"]
+    R --> L["Firebase AI Logic local<br/>ONLY_ON_DEVICE"]
+    R --> H["Firebase AI Logic hybrid<br/>PREFER_ON_DEVICE"]
+    R --> G["Firebase AI Logic cloud<br/>PREFER_IN_CLOUD"]
+    R --> D["Deterministic redaction on device"] --> G
+    L --> B["Reply, route badge and Why?"]
+    H --> B
+    G --> B
+    G -->|"Redacted route"| P["Restore returned placeholders on device"] --> B
+    U -->|"Non-private notes, reminders and timeline"| S["Sprite API<br/>Python stdlib and SQLite<br/>No model calls"]
+    B -->|"Route counts, estimated tokens and latency"| S
 ```
 
-### Model instances (same four roles on every client)
+All model inference goes through Firebase AI Logic. Chrome uses the built-in Prompt API, Android uses Gemini Nano via AICore, and iOS uses Apple Foundation Models. The iOS client uses the system model alone for its classifier and local roles. For hybrid and cloud roles it builds Firebase AI Logic sessions with the models in the appropriate primary and secondary order. Cloud inference defaults to `gemini-3.8-flash` through Firebase AI Logic's Gemini Developer API backend.
 
-| Role | Firebase AI Logic inference mode | Used for |
+The [shared routing policy](shared/routing-policy.json) uses the first matching rule.
+
+| Priority | Request | Route |
 | --- | --- | --- |
-| `classifier` | `ONLY_ON_DEVICE` | JSON classification `{sensitive, complexity: low\|high, needs_world_knowledge}` |
-| `local` | `ONLY_ON_DEVICE` | Private, offline, or "Keep on device" requests; also the redaction step |
-| `hybrid` | `PREFER_ON_DEVICE` | Simple, non-private requests |
-| `cloud` | `PREFER_IN_CLOUD` | Complex or world-knowledge requests, and the redacted cloud call |
+| 1 | **Keep on device** is enabled | Local only |
+| 2 | Offline | Local only, with the **Offline fallback** badge |
+| 3 | On-device model unavailable and request is sensitive | Redact on device, prefer cloud, then restore locally |
+| 4 | On-device model unavailable | Prefer cloud |
+| 5 | Sensitive and low complexity | Local only |
+| 6 | Sensitive and high complexity | Redact on device, prefer cloud, then restore locally |
+| 7 | Low complexity with no world knowledge needed | Prefer on device |
+| 8 | Remaining requests | Prefer cloud |
 
-On iOS the modes map to `ai.generativeModelSession(model:)` with the system model alone (only on device), `.hybridModel(primary: system, secondary: gemini)` (prefer on device), or the reverse order (prefer cloud).
+The classifier uses a local keyword and regex fallback when on-device model classification fails. A separate deterministic access-code check also preserves the sensitive flag for supported labeled numeric codes. The redactor matches supported forms of names, contact details, street addresses, money amounts, health terms and labeled numeric access codes. Its placeholder map remains on the device. Restoration requires the response to repeat the placeholder. The route badge uses Firebase AI Logic response metadata to identify the model that answered. [Redaction rules and examples](shared/redaction.md)
 
-### Routing rules (`shared/routing-policy.json`, first match wins)
+Runtime entry points are [web/src/firebase.js](web/src/firebase.js) and [web/src/assistant.js](web/src/assistant.js), [Android HybridAi.kt](android/app/src/main/java/com/frankzhu/hearthhybrid/ai/HybridAi.kt), and [iOS HybridAI.swift](ios/HearthHybrid/AI/HybridAI.swift). [Shared test vectors](shared/) exercise the routing and redaction rules. The [Sprite API contract](shared/api.openapi.yaml) covers sync, reminders, timeline and routing stats.
 
-1. **Keep on device** toggle is on → `local`, badge *On device*.
-2. Offline → `local`, badge *Offline fallback*.
-3. `sensitive` and `complexity = low` → `local`, badge *On device*.
-4. `sensitive` and `complexity = high` → **redact on device → `cloud` → re-insert on device**, badge *Redacted → Cloud*.
-5. `complexity = low` and no world knowledge needed → `hybrid`, badge *On device*.
-6. Everything else → `cloud`, badge *Cloud*.
+## Run locally
 
-The badge reports the side that **actually** ran (read from the SDK response's inference source where the SDK exposes it), not just the side the router intended.
+### Firebase and App Check
 
-### Redaction
+1. In your Firebase project, set up **AI Logic** with **Gemini Developer API**. Register a web app and the native apps you plan to run. Both native apps use the identifier `com.frankzhu.hearthhybrid`.
+2. Add the platform config as described below. For debug runs, register your own generated debug token in **Firebase Console → App Check → Apps → Manage debug tokens** for the matching app.
+3. Keep local config files, debug tokens, API keys and signing material out of Git and recordings. Configure reCAPTCHA Enterprise for a production web build, Play Integrity for Android release builds and App Attest for iOS release builds. Keep debug tokens out of distributed builds.
 
-`shared/redaction.md` specifies a deterministic on-device redactor (email, phone, street address, money, a household health lexicon, person names) with stable per-category placeholders such as `[PERSON_1]`, `[HEALTH_1]`, `[MONEY_1]`. The placeholder → original map lives only in memory on the device and is never sent to the cloud or the Sprite. After the cloud reply arrives, placeholders are replaced with the originals locally.
+[Firebase AI Logic setup](https://firebase.google.com/docs/ai-logic/get-started)
 
-Example: *"Plan a week of school lunches for Liam Chen, who has a peanut allergy and asthma, with a $60 budget"* leaves the device as *"Plan a week of school lunches for [PERSON_1], who has a [HEALTH_1] and [HEALTH_2], with a [MONEY_1] budget"*.
+### Chrome desktop
 
-### One spec, three implementations
+Requires Node 20.19+ on the 20.x line or Node 22.12+, and a compatible desktop Chrome. Turn on **On-device AI** in **Chrome Settings → AI Innovations**. For Gemma 4, enable **Gemma 4 for Built-in AI** at `chrome://flags/#gemma4-for-built-in-ai` if available, then relaunch Chrome. If Hearth shows **Downloadable**, turn on **Keep on device**, send a short test prompt, and leave Chrome open while the model downloads. [Chrome Prompt API and hardware requirements](https://developer.chrome.com/docs/ai/prompt-api)
 
-`shared/` holds the single source of truth, and every client runs the same vectors in its own unit tests:
-
-| File | Purpose |
-| --- | --- |
-| `shared/routing-policy.json` | Routing rules, routes, badges |
-| `shared/router-test-vectors.json` | 22 router cases |
-| `shared/redaction.md` + `shared/redaction-test-vectors.json` | Redaction spec + 8 cases |
-| `shared/reference_router.py` | Reference implementation (Python) |
-| `shared/api.openapi.yaml` | Sprite backend API |
-
-## Repo layout
-
-```text
-shared/   routing policy, test vectors, redaction spec, OpenAPI schema, reference router
-server/   Sprite backend (Python 3.12 stdlib + SQLite) and unittest suite
-web/      Chrome web client: vanilla JS (ES modules) + Vite, installable PWA
-android/  Kotlin + Jetpack Compose app
-ios/      SwiftUI app (XcodeGen project) + HearthCore Swift package (router, redaction)
-docs/     plan, demo script, Devpost draft
+```bash
+cd web
+npm ci
+cp .env.example .env.local
 ```
 
-Where Firebase AI Logic is imported and called at runtime:
+Fill in the Firebase web app settings in `.env.local` and leave `VITE_APPCHECK_DEBUG_TOKEN` blank for local development. Run `npm run dev`, open the Vite URL in Chrome and register the generated App Check debug token from the browser console. Retry the cloud request after registration. `npm run build` produces the PWA in `web/dist/`.
 
-- Web: `web/src/firebase.js` (`getAI`, `getGenerativeModel` with `InferenceMode`), `web/src/assistant.js` (`generateContent`)
-- Android: `android/app/src/main/java/com/frankzhu/hearthhybrid/ai/HybridAi.kt` (`Firebase.ai(...).generativeModel(..., onDeviceConfig = OnDeviceConfig(mode = InferenceMode.X))`)
-- iOS: `ios/HearthHybrid/AI/HybridAI.swift` (`FirebaseAI.firebaseAI(backend: .googleAI())`, `generativeModelSession`)
+### Android
 
-The cloud model name is one config value per client (default `gemini-3.8-flash`): `VITE_CLOUD_MODEL` (web), `CLOUD_MODEL_NAME` (Android `local.properties`), `CLOUD_MODEL` (iOS `Info.plist`).
+1. Use Android Studio with JDK 17, Gradle 8.13 and Android SDK 36. Place the matching Firebase `google-services.json` at `android/app/google-services.json`. The repository includes the wrapper properties. [Gradle setup](android/README.md)
+2. Run the `app` debug configuration on a physical AICore-capable phone for on-device inference. Check the **Nano** status chip and download the model if prompted.
+3. Register the App Check debug token from Logcat, using the `DebugAppCheckProvider` filter. An emulator or streamed device without usable AICore can exercise cloud inference. [Android setup](android/README.md)
 
----
+### iOS
 
-## Firebase setup (all clients)
+1. Use Xcode with the iOS 26 SDK or newer and install XcodeGen with `brew install xcodegen`. Place the matching Firebase `GoogleService-Info.plist` in `ios/HearthHybrid/` before generating the project.
+2. Run `cd ios && xcodegen generate && open HearthHybrid.xcodeproj`. Select your Apple development team under **Signing & Capabilities**.
+3. Connect and unlock a compatible iPhone running iOS 26 or later. Enable Developer Mode and Apple Intelligence, then wait for its model to be ready. Select the phone and run the Debug scheme.
+4. Register the App Check debug token from the Xcode console. The Firebase package requirement is `12.13.0..<13.0.0`, and the signed build used `12.19.3`. [iOS setup](ios/README.md)
 
-1. Create a Firebase project and enable **Firebase AI Logic** with the **Gemini Developer API** backend.
-2. Register the apps you want to run: a Web app, an Android app with package `com.frankzhu.hearthhybrid`, an iOS app with bundle ID `com.frankzhu.hearthhybrid`.
-3. Enable **App Check** for each app (see below).
-4. Download the config for each platform and put it where that platform's section says. **These files are gitignored — never commit them.**
+### Sprite API
 
-### App Check (debug token)
-
-App Check is initialized before any AI call on every client. For local development each client uses the App Check **debug provider**:
-
-| Client | Debug provider | Where the debug token appears |
-| --- | --- | --- |
-| Web | `self.FIREBASE_APPCHECK_DEBUG_TOKEN` set in dev mode before `initializeAppCheck()` (`web/src/firebase.js`) | Chrome DevTools console |
-| Android | `DebugAppCheckProviderFactory` in the `debug` source set (`app/src/debug/.../AppCheckInstaller.kt`) | Logcat, filter `DebugAppCheckProvider` |
-| iOS | `AppCheckDebugProviderFactory` in `DEBUG` builds (`HearthHybridApp.swift`) | Xcode debug console |
-
-Copy the printed token and add it in **Firebase Console → App Check → Apps → (your app) → Manage debug tokens**. Release builds use reCAPTCHA Enterprise (web), Play Integrity (Android) and App Attest (iOS). Never commit a debug token.
-
----
-
-## Run it
-
-### Sprite backend (`server/`)
-
-Requires Python 3.12 (stdlib only, nothing to install).
+Optional for chat. Start a local instance with Python 3.12 and an isolated demo database.
 
 ```bash
 cd server
-python3 -m hearth_server --port 8080 --db /tmp/hearth.db
-curl http://localhost:8080/healthz
+python3 -m hearth_server --port 8080 --db /tmp/hearth-hybrid-demo.db
 ```
 
-Flags/env vars (`--host`/`HEARTH_HOST`, `--port`/`PORT`, `--db`/`HEARTH_DB_PATH`, `--poll-interval`/`HEARTH_POLL_INTERVAL`) are listed in `server/README.md`.
+From another terminal, check `curl --fail http://localhost:8080/healthz`. To sync across clients, point all of them at the same reachable endpoint.
 
-### Chrome web (`web/`)
+| Client | Backend URL setting | Registration key setting | Cloud model override |
+| --- | --- | --- | --- |
+| Web | `VITE_SPRITE_URL` in `web/.env.local` | `VITE_HEARTH_KEY` in `web/.env.local` | `VITE_CLOUD_MODEL` |
+| Android | `SPRITE_URL` in `android/local.properties` | `HEARTH_KEY` in `android/local.properties` | `CLOUD_MODEL_NAME` |
+| iOS | `SPRITE_URL` in `ios/HearthHybrid/Info.plist` | `HEARTH_KEY` in `ios/Secrets.xcconfig` | `CLOUD_MODEL` |
 
-Requires Node.js ≥ 20 and desktop Chrome ≥ 139 for on-device inference.
+If the server sets `HEARTH_REGISTRATION_KEY`, set the matching key in the client's ignored local config. For iOS, create `ios/Secrets.xcconfig` from `ios/Secrets.xcconfig.example`. Use a reachable HTTPS URL for physical devices. The checked-in iOS config uses the hosted Hearth Hybrid Sprite. To use your own local backend, set web and the iOS simulator to `http://localhost:8080`, or set Android Emulator to `http://10.0.2.2:8080`. Save a non-private note in **Memory**, open **Memory** on a second client, then create a future reminder and check **Reminders**. Use **Timeline** to review or undo changes and **Settings → Routing log** to inspect counts after a chat reply. [Server documentation](server/README.md)
 
-1. In `chrome://flags`, enable **"Gemma 4 for Built-in AI"** and relaunch Chrome. The status chip in the app's top bar shows whether the on-device model is ready.
-2. Configure and run:
+## Tests and verification
 
-   ```bash
-   cd web
-   npm i
-   cp .env.example .env        # fill in your Firebase web config; .env is gitignored
-   npm run dev
-   ```
+Run each command from the named directory.
 
-3. Open the URL Vite prints, copy the App Check debug token from the DevTools console and register it (see App Check above).
-
-`VITE_SPRITE_URL` (default `http://localhost:8080`) points the app at the backend. `npm run build` produces the PWA bundle in `web/dist/`; `npm run preview` serves it.
-
-### Android (`android/`)
-
-1. Open `android/` in **Android Studio** (JDK 17+). It bootstraps Gradle from `gradle/wrapper/gradle-wrapper.properties` (no wrapper jar is committed; run `gradle wrapper` in `android/` if you want `./gradlew` on the command line).
-2. Download `google-services.json` for the Android app from the Firebase Console and place it at `android/app/google-services.json` (gitignored).
-3. Optional: set `SPRITE_URL=...` (and `CLOUD_MODEL_NAME=...`) in `android/local.properties`. The default `http://10.0.2.2:8080` only reaches your computer from the emulator; a physical device needs your machine's LAN IP or a deployed backend URL.
-4. Run on a **Gemini Nano-capable device** (e.g. a Pixel 9 / Pixel 10-class phone). **The Android emulator cannot run Gemini Nano**; on it, only the cloud and redacted-cloud paths can work. The chat screen's **Nano** chip shows *Ready*, *Downloadable* (tap **Download**) or *Unavailable*.
-5. Register the App Check debug token from Logcat.
-
-Preview SDK symbols that may need adjusting against the resolved AARs are marked `// VERIFY` in `HybridAi.kt`. More detail: `android/README.md`.
-
-### iOS (`ios/`)
-
-```bash
-brew install xcodegen
-cd ios
-xcodegen
-open HearthHybrid.xcodeproj
-```
-
-1. Download `GoogleService-Info.plist` for the iOS app and place it at `ios/HearthHybrid/GoogleService-Info.plist` (gitignored), then re-run `xcodegen`.
-2. Set `SPRITE_URL` in `ios/HearthHybrid/Info.plist` to your machine's LAN IP or deployed backend URL.
-3. Pick your signing team, and run on an **iOS 26 device with Apple Intelligence turned on** (iPhone 15 Pro or later; Settings → Apple Intelligence & Siri).
-4. Register the App Check debug token from the Xcode console.
-
-Uncertain SDK symbols are marked `// VERIFY` in `HybridAI.swift`. More detail: `ios/README.md`.
-
----
-
-## Tests
-
-```bash
-# Backend: API end-to-end, router vectors, and the no-model-calls guard (6 tests)
-cd server && python3 -m unittest discover -s tests -v
-
-# Web: 22 router vectors + 8 redaction vectors (35 tests)
-cd web && npm test
-
-# Android: JVM unit tests over the shared vectors
-cd android && ./gradlew testDebugUnitTest
-
-# iOS: HearthCore package tests over the shared vectors (on a Mac)
-cd ios && swift test
-```
-
-If `shared/*.json` changes, run `android/scripts/sync-shared-vectors.sh` and `ios/scripts/sync-shared-vectors.sh` to refresh the test resource copies.
-
-## Status and what is still to be verified
-
-This README describes what the code does; it does not claim more than has been checked.
-
-| Area | Status |
+| Directory | Command |
 | --- | --- |
-| Backend | Unit and end-to-end tests pass locally. **Not yet deployed** to a Sprite. |
-| Web | Unit tests pass and the Vite production build succeeds. **Live Firebase AI Logic calls and Chrome on-device inference are to be verified** on a machine with Chrome built-in AI (a CPU-only Linux VM reported the Prompt API as unavailable). |
-| Android | `assembleDebug` and the JVM unit tests pass on a Linux build VM. **Not yet run on a device**; on-device (Nano) inference is to be verified on a Nano-capable phone. |
-| iOS | Written but **not yet compiled**; to be built with Xcode and verified on an Apple Intelligence iPhone. |
-| App Check on the backend | Clients send the `X-Firebase-AppCheck` header; server-side verification is a TODO hook in `server/hearth_server/auth.py` (backend currently authenticates with a per-device bearer token). |
-| Push notifications | The reminder scheduler runs and is tested with a fake pusher. Real FCM delivery (`FcmV1Pusher`) is a stub, and the clients do not register push tokens yet. |
+| `web/` | `npm ci`, `npm test`, `npm run build` |
+| `android/` | `./gradlew testDebugUnitTest assembleDebug` after local wrapper setup |
+| `ios/` | `swift test` |
+| `server/` | `python3 -m unittest discover -s tests -v` |
 
-## Existing code disclosure
+After editing the shared JSON vectors, run `android/scripts/sync-shared-vectors.sh` and `ios/scripts/sync-shared-vectors.sh` from their respective client directories.
 
-Hearth Hybrid is derived from Frank Zhu's earlier **Hearth** project, a household assistant built for a different hackathon. The concept (Ember, a household helper for a busy parent) and the backend ideas (memory, reminders, scheduler, checkpoint/undo) come from Hearth. This repository was started on 2026-11-27 and was significantly rebuilt after 2026-11-11 for #BuildHybridAI: the hybrid on-device/cloud router, on-device redaction, the shared spec and test vectors, the Firebase AI Logic integration, the stdlib Sprite backend, and the Chrome, Android and iOS clients are all new in this repo. The original Hearth repository is not modified.
+- **Web.** Desktop Chrome showed the garage-code reply with the **On device** badge and the Seattle itinerary with the **Cloud** badge. The health-budget example also produced a **Redacted → Cloud** reply.
+- **Android.** A streamed Pixel 9 returned a cloud reply. AICore did not make Nano available on the streamed Pixel 10 or Galaxy S26, so Android on-device inference remains unverified.
+- **iOS.** A signed build on iPhone 17 showed the garage-code **On device** reply and the Seattle **Cloud** reply. The school-lunch example showed **Redacted → Cloud**, placeholders in **Why?**, and restored details in the reply.
+- **Sprite.** The hosted endpoint passed health, shared-note and reminder checks across two device registrations. Chrome displayed the hosted note, reminder and routing totals. The synthetic note and reminder were undone afterward.
 
-## License
+## Prototype limits
 
-[Apache License 2.0](LICENSE).
+- Private notes stay in the client. Android uses AndroidKeyStore AES-256-GCM, iOS uses complete file protection, and Chrome uses **unencrypted `localStorage`**. The Sprite rejects writes marked private.
+- The classifier and redactor cover a finite set of patterns, and a model may omit a placeholder in its reply. Use **Keep on device** when a prompt must stay local. That route requires a ready local model.
+- Synced data is one shared demo workspace per Sprite instance. Device bearer tokens identify registered clients. Per-user workspace isolation and server-side App Check verification are still TODO. Use synthetic data for shared demos.
+- Reminder scheduling is implemented. Real push delivery through `FcmV1Pusher` is a stub, and clients do not register push tokens. Routing token counts are estimates.
+
+## Existing Hearth work
+
+Hearth Hybrid builds on code and design from Frank Zhu's earlier **Hearth** assistant. It carries forward Ember, Hearth-style UI patterns, and the ideas behind memory, reminders and checkpoint undo. The project was significantly updated after the #BuildHybridAI submission period opened on November 11, 2026. Work during the period includes the Firebase AI Logic hybrid integration across all three clients, shared routing and test vectors, deterministic on-device redaction and restoration, visible routing explanations and the stdlib Sprite API.
+
+[Demo script](docs/DEMO-SCRIPT.md) · [Devpost write-up](docs/DEVPOST.md) · [Apache License 2.0](LICENSE)
