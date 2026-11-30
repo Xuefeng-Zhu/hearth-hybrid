@@ -20,9 +20,11 @@ The clients use Firebase AI Logic with Chrome's built-in Prompt API, Android's G
 
 Hearth Hybrid also has explicit local private notes and shared non-private notes, reminders, timeline undo, and routing statistics. A small Python and SQLite backend handles shared data and makes no model calls. The prototype uses one shared demo workspace per backend instance. Chrome private notes use unencrypted browser storage. The Sprite has a server-side App Check verification hook still to implement, and reminder push delivery is a stub.
 
-**Existing work and what changed during #BuildHybridAI**
+**Project origins**
 
-Hearth Hybrid builds on code and design from my earlier Hearth assistant. I carried forward Ember, the Hearth UI patterns, and the ideas behind memory, reminders and checkpoint undo. After submissions opened on November 11, 2026 at 1:30 p.m. PST, I significantly updated the project with the three Firebase AI Logic hybrid integrations, a shared routing policy and test vectors, deterministic on-device redaction and placeholder restoration, per-reply routing explanations, and the Python Sprite API.
+I started the original [Hearth](https://github.com/Xuefeng-Zhu/Hearth) on November 24, 2026 for Fly.io Hacksgiving and started Hearth Hybrid in a separate repository on November 27, 2026 for #BuildHybridAI. Both projects were built during the #BuildHybridAI submission period, which opened on November 11.
+
+Hearth Hybrid carries forward Ember’s mascot implementation, Hearth’s visual styling, and the ideas behind memory, reminders, and timeline undo. For this entry, I built the Firebase AI Logic integrations across all three clients, the shared routing policy and test vectors, on-device redaction and placeholder restoration, per-reply routing explanations, and the Python/SQLite sync API.
 
 **Built with**
 
