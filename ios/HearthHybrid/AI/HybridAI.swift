@@ -27,10 +27,12 @@ public enum ExecutionSide: String, Sendable, Equatable {
 public struct AIGenerationOutput: Sendable, Equatable {
     public let text: String
     public let ranOn: ExecutionSide
+    public let executionConfirmed: Bool
 
-    public init(text: String, ranOn: ExecutionSide) {
+    public init(text: String, ranOn: ExecutionSide, executionConfirmed: Bool = true) {
         self.text = text
         self.ranOn = ranOn
+        self.executionConfirmed = executionConfirmed
     }
 }
 
@@ -202,49 +204,46 @@ public final class FirebaseHybridAI: HybridAIProviding, CloudToolCapableAI {
             fullPrompt = "\(Self.emberSystemPrompt)\n\n\(prompt)"
         }
 
-        // VERIFY: If Firebase AI Logic 12.13.0+ supports `instructions:` directly on
-        // `ai.generativeModelSession(model:instructions:)`, system prompts can be passed there.
-        let onDeviceReady = await checkOnDeviceAvailability().isAvailable
-        let text: String
-        let inferredSide: ExecutionSide
-
+        let response: GenerativeModelSession.Response<String>
         switch role {
         case .classifier, .local:
             // ONLY_ON_DEVICE: strictly runs on Apple Intelligence system model.
             let session = ai.generativeModelSession(model: systemModel)
-            let response = try await session.respond(to: fullPrompt)
-            text = response.content
-            // VERIFY: Check if `response` exposes an inference-source property (e.g. `response.inferenceSource`)
-            // in FirebaseAILogic 12.13.0+. Degrading gracefully by reporting `.device` for systemModel.
-            inferredSide = .device
+            response = try await session.respond(to: fullPrompt)
 
         case .hybrid:
             // PREFER_ON_DEVICE: Apple Intelligence primary, Gemini cloud secondary.
             let hybrid = HybridModel(primary: systemModel, secondary: cloudModel)
             let session = ai.generativeModelSession(model: hybrid)
-            let response = try await session.respond(to: fullPrompt)
-            text = response.content
-            // VERIFY: Read actual inference source from `response` when exposed by SDK.
-            // Fallback: report `.device` when Apple Intelligence is available, else `.cloud`.
-            inferredSide = onDeviceReady ? .device : .cloud
+            response = try await session.respond(to: fullPrompt)
 
         case .cloud:
             // PREFER_IN_CLOUD: Gemini cloud primary, Apple Intelligence secondary.
             let cloudFirst = HybridModel(primary: cloudModel, secondary: systemModel)
             let session = ai.generativeModelSession(model: cloudFirst)
-            let response = try await session.respond(to: fullPrompt)
-            text = response.content
-            // VERIFY: Read actual inference source from `response` when exposed by SDK.
-            // Fallback: report `.cloud` for cloudFirst model when request succeeds.
-            inferredSide = .cloud
+            response = try await session.respond(to: fullPrompt)
         }
 
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw HybridAIError.emptyResponse
         }
 
-        return AIGenerationOutput(text: trimmed, ranOn: inferredSide)
+        let modelVersion = response.rawResponse.modelVersion
+        if role == .classifier || role == .local || modelVersion == "apple-foundation-models-system-language-model" {
+            return AIGenerationOutput(text: trimmed, ranOn: .device)
+        }
+        if modelVersion.hasPrefix("gemini-") || modelVersion.hasPrefix("models/gemini-") {
+            return AIGenerationOutput(text: trimmed, ranOn: .cloud)
+        }
+
+        // Preserve the UI's best-effort side when metadata is absent. Sync requires a confirmed side.
+        let favorsAvailableDevice = role == .hybrid
+            ? await checkOnDeviceAvailability().isAvailable
+            : false
+        return AIGenerationOutput(
+            text: trimmed, ranOn: favorsAvailableDevice ? .device : .cloud, executionConfirmed: false
+        )
     }
 
     func generateCloudWithTools(
@@ -259,7 +258,9 @@ public final class FirebaseHybridAI: HybridAIProviding, CloudToolCapableAI {
         let tools = CloudFunctionCalling.buildTools(for: toolsStatus)
         guard !tools.isEmpty, let spriteClient else {
             let plain = try await generate(role: .cloud, prompt: prompt)
-            return CloudToolTurnResult(text: plain.text, ranOn: plain.ranOn)
+            return CloudToolTurnResult(
+                text: plain.text, ranOn: plain.ranOn, executionConfirmed: plain.executionConfirmed
+            )
         }
 
         return try await CloudFunctionCalling.runCloudChatWithTools(

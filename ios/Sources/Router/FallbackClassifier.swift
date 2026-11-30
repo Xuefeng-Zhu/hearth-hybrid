@@ -1,4 +1,5 @@
 import Foundation
+import Redaction
 
 /// Deterministic local keyword/regex classifier fallback used when the on-device
 /// classifier model is unavailable. Never calls cloud to classify.
@@ -18,7 +19,7 @@ public enum FallbackClassifier {
         // Titled person name
         (#"\b(?:Dr|Mr|Mrs|Ms|Prof)\.?\s+[A-Z][a-z]+"#, false),
         // Pre-redacted privacy placeholders
-        (#"\[(?:EMAIL|PHONE|ADDRESS|MONEY|HEALTH|PERSON)_\d+\]"#, false),
+        (#"\[(?:EMAIL|CODE|PHONE|ADDRESS|MONEY|HEALTH|PERSON)_\d+\]"#, false),
     ]
 
     private static let highComplexityPatterns: [(pattern: String, caseInsensitive: Bool)] = [
@@ -29,10 +30,22 @@ public enum FallbackClassifier {
         (#"\b(?:weather|forecast|news|current|today's|latest|hours for|open now|directions to|flight|traffic|stock price|who won|what year|history of|capital of|best restaurants|near me|recipes? for|how far is|search the web|web search|look up online|(?:draft|send|write)\s+an?\s+(?:[\w,]+\s+){0,3}email)\b"#, true),
     ]
 
-    /// Classify a prompt deterministically using local keyword/regex rules.
-    public static func classify(_ prompt: String) -> ClassifierResult {
+    /// Keep the on-device classification while enforcing sensitivity for recognized access codes.
+    public static func classify(
+        _ prompt: String,
+        onDeviceResult: ClassifierResult? = nil
+    ) -> ClassifierResult {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sensitive = matchesAny(sensitivePatterns, in: text)
+        let containsCode = Redactor.containsNumericAccessCode(text)
+        if let onDeviceResult {
+            return ClassifierResult(
+                sensitive: onDeviceResult.sensitive || containsCode,
+                complexity: onDeviceResult.complexity,
+                needsWorldKnowledge: onDeviceResult.needsWorldKnowledge
+            )
+        }
+
+        let sensitive = containsCode || matchesAny(sensitivePatterns, in: text)
 
         let wordCount = text.isEmpty
             ? 0

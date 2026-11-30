@@ -16,7 +16,6 @@ import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.FunctionCallPart // VERIFY: com.google.firebase.ai.type in firebase-ai:18.2.0
 import com.google.firebase.ai.type.FunctionDeclaration // VERIFY: com.google.firebase.ai.type in firebase-ai:18.2.0
 import com.google.firebase.ai.type.FunctionResponsePart // VERIFY: com.google.firebase.ai.type in firebase-ai:18.2.0
-import com.google.firebase.ai.type.GenerateContentResponse
 import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.Schema // VERIFY: com.google.firebase.ai.type in firebase-ai:18.2.0
@@ -36,6 +35,7 @@ data class CloudToolTurnResult(
     val approvals: List<ToolApprovalProposal> = emptyList(),
     val toolRounds: Int = 0,
     val extraTextChars: Int = 0,
+    val cloudVerified: Boolean = false,
 )
 
 /**
@@ -155,7 +155,6 @@ object CloudFunctionCalling {
         model: GenerativeModel,
         prompt: String,
         spriteClient: SpriteClient?,
-        detectRanOn: (GenerateContentResponse, RanOn) -> RanOn,
         maxRounds: Int = MAX_TOOL_ROUNDS,
     ): CloudToolTurnResult {
         val chat = model.startChat()
@@ -203,11 +202,12 @@ object CloudFunctionCalling {
         } else if (finalText.isBlank() && approvals.isNotEmpty()) {
             finalText = "I prepared an action below. Review the details and tap Approve to save it."
         }
-        val ranOn = detectRanOn(response, RanOn.CLOUD)
+        val reportedSide = response.reportedSide
 
         return CloudToolTurnResult(
             text = finalText,
-            ranOn = ranOn,
+            ranOn = reportedSide ?: RanOn.CLOUD,
+            cloudVerified = reportedSide == RanOn.CLOUD,
             webSearches = webSearches,
             emailDrafts = emailDrafts,
             approvals = approvals,

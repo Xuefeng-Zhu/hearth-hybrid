@@ -121,4 +121,29 @@ final class RouterTests: XCTestCase {
         )
         XCTAssertNil(FallbackClassifier.parseClassifierJSON("not json at all"))
     }
+
+    func testLabeledGarageCodesRemainSensitiveWhenClassifierMissesThem() throws {
+        let prompt = "Remember my garage code is 4821"
+        func routeFor(_ classifier: ClassifierResult, onDeviceAvailable: Bool = true) throws -> Route {
+            try SmartRouter.route(
+                RoutingRequest(
+                    online: true, keepOnDevice: false, onDeviceAvailable: onDeviceAvailable,
+                    classifier: classifier
+                )
+            ).route
+        }
+        let low = ClassifierResult(sensitive: false, complexity: .low, needsWorldKnowledge: false)
+        let high = ClassifierResult(sensitive: false, complexity: .high, needsWorldKnowledge: false)
+
+        XCTAssertEqual(try routeFor(FallbackClassifier.classify(prompt)), .local)
+        XCTAssertEqual(
+            try routeFor(FallbackClassifier.classify(prompt), onDeviceAvailable: false),
+            .redactThenCloud
+        )
+        XCTAssertEqual(try routeFor(FallbackClassifier.classify(prompt, onDeviceResult: low)), .local)
+        XCTAssertEqual(
+            try routeFor(FallbackClassifier.classify(prompt, onDeviceResult: high)),
+            .redactThenCloud
+        )
+    }
 }

@@ -35,7 +35,7 @@ function parseClassifierJson(rawText) {
   return null;
 }
 
-const PRE_REDACTED_RE = /\[(?:EMAIL|PHONE|ADDRESS|MONEY|HEALTH|PERSON)_\d+\]/;
+const PRE_REDACTED_RE = /\[(?:EMAIL|CODE|PHONE|ADDRESS|MONEY|HEALTH|PERSON)_\d+\]/;
 
 /**
  * Classify a prompt strictly on-device, falling back to deterministic regex/keywords.
@@ -50,7 +50,10 @@ export async function classifyPrompt(prompt, classifierModel) {
       const parsed = parseClassifierJson(text);
       if (parsed) {
         if (hasPlaceholders) parsed.sensitive = true;
-        return { classifier: parsed, usedFallbackClassifier: false };
+        return {
+          classifier: classifyPromptFallback(prompt, parsed),
+          usedFallbackClassifier: false,
+        };
       }
     } catch {
       // On-device classifier unavailable; fall back to local regex/keyword classifier.
@@ -64,15 +67,15 @@ export async function classifyPrompt(prompt, classifierModel) {
   };
 }
 
-function detectRanOn(response, defaultSide) {
+function detectRanOn(response) {
   const source = response?.inferenceSource;
-  if (source === InferenceSource.ON_DEVICE || source === 'on_device') {
+  if (source === InferenceSource.ON_DEVICE) {
     return 'device';
   }
-  if (source === InferenceSource.IN_CLOUD || source === 'in_cloud') {
+  if (source === InferenceSource.IN_CLOUD) {
     return 'cloud';
   }
-  return defaultSide;
+  return null;
 }
 
 function buildContextPrefix(contextNotes, includePrivate) {
@@ -98,6 +101,7 @@ function buildContextPrefix(contextNotes, includePrivate) {
  *   text: string,
  *   routeDecision: { route: string, badge: string, rule_id: string, reason: string },
  *   ranOn: 'device' | 'cloud',
+ *   cloudExecutionConfirmed: boolean,
  *   actualSide: 'on_device' | 'cloud' | 'redacted_cloud' | 'offline_fallback',
  *   badge: string,
  *   latencyMs: number,
@@ -128,6 +132,9 @@ export async function runAssistant(prompt, options = {}) {
     prompt,
     models?.classifier
   );
+  if (Object.keys(options.initialRedactionMapping ?? {}).length > 0) {
+    classifier.sensitive = true;
+  }
 
   // 2. Evaluate shared routing policy
   const routeDecision = routeRequest({
@@ -146,6 +153,7 @@ export async function runAssistant(prompt, options = {}) {
 
   let text = '';
   let ranOn = 'device';
+  let reportedSide;
   let redactedPrompt = null;
   let redactionMapping = null;
   let tokensLocal = 0;
@@ -180,14 +188,16 @@ export async function runAssistant(prompt, options = {}) {
     const result = await models.local.generateContent(fullPrompt);
     const response = result.response;
     text = response.text();
-    ranOn = detectRanOn(response, 'device');
+    reportedSide = detectRanOn(response);
+    ranOn = reportedSide ?? 'device';
     tokensLocal = estimateTokens(fullPrompt) + estimateTokens(text);
   } else if (routeDecision.route === 'hybrid') {
     const fullPrompt = buildContextPrefix(contextNotes, false) + prompt;
     const result = await models.hybrid.generateContent(fullPrompt);
     const response = result.response;
     text = response.text();
-    ranOn = detectRanOn(response, 'device');
+    reportedSide = detectRanOn(response);
+    ranOn = reportedSide ?? 'device';
     if (ranOn === 'device') {
       tokensLocal = estimateTokens(fullPrompt) + estimateTokens(text);
     } else {
@@ -216,7 +226,8 @@ export async function runAssistant(prompt, options = {}) {
       spriteClient: tools ? options.apiClient : null,
     });
     const rawReply = chatRes.text;
-    ranOn = detectRanOn(chatRes.response, 'cloud');
+    reportedSide = detectRanOn(chatRes.response);
+    ranOn = reportedSide ?? 'cloud';
     toolUses = chatRes.toolUses;
     webSearches = chatRes.webSearches;
     emailDrafts = (chatRes.emailDrafts || []).map((draft) => ({
@@ -264,7 +275,8 @@ export async function runAssistant(prompt, options = {}) {
       spriteClient: tools ? options.apiClient : null,
     });
     text = chatRes.text;
-    ranOn = detectRanOn(chatRes.response, 'cloud');
+    reportedSide = detectRanOn(chatRes.response);
+    ranOn = reportedSide ?? 'cloud';
     toolUses = chatRes.toolUses;
     webSearches = chatRes.webSearches;
     emailDrafts = chatRes.emailDrafts;
@@ -322,6 +334,7 @@ export async function runAssistant(prompt, options = {}) {
     text,
     routeDecision,
     ranOn,
+    cloudExecutionConfirmed: reportedSide === 'cloud',
     actualSide,
     badge,
     latencyMs,

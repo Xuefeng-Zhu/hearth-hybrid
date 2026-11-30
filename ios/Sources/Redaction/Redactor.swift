@@ -3,6 +3,7 @@ import Foundation
 /// Entity categories supported by the deterministic local redactor (`shared/redaction.md`).
 public enum RedactionCategory: String, CaseIterable, Codable, Sendable {
     case email = "EMAIL"
+    case code = "CODE"
     case phone = "PHONE"
     case address = "ADDRESS"
     case money = "MONEY"
@@ -76,11 +77,16 @@ public enum Redactor {
 
     private static let placeholderPattern = #"\[[A-Z]+_\d+\]"#
     private static let emailPattern = #"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"#
+    private static let accessCodePattern = #"\b((?:(?:garage(?:\s+door)?|door|alarm|gate|access|pin)\s+code|pin)(?:\s+is)?(?:\s*[:=#]\s*|\s+)["']?)([0-9]{3,12})(?![A-Za-z0-9_-])"#
     private static let phonePattern = #"(?:\+\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}\b"#
     private static let addressPattern = #"\b\d{1,5}\s+(?:[A-Z][a-zA-Z0-9]+\s+){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Place|Pl)\.?\b"#
     private static let moneyPattern = #"(?:(?:\$|USD\s*)\d{1,3}(?:,\d{3})*(?:\.\d{2})?|\b\d{1,3}(?:,\d{3})*(?:\.\d{2})?\s*(?:dollars|USD)\b)"#
     private static let personTitlePattern = #"\b(?:Dr|Mr|Mrs|Ms|Prof)\.?\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\b"#
     private static let capitalizedRunPattern = #"\b(?:[A-Z][a-z]+\s+)+[A-Z][a-z]+\b"#
+
+    public static func containsNumericAccessCode(_ text: String) -> Bool {
+        text.range(of: accessCodePattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
 
     /// Redact sensitive entities from `text` in deterministic pass order.
     public static func redact(_ text: String) -> RedactionResult {
@@ -88,6 +94,7 @@ public enum Redactor {
         var mapping: [String: String] = [:]
         var counts: [RedactionCategory: Int] = [
             .email: 0,
+            .code: 0,
             .phone: 0,
             .address: 0,
             .money: 0,
@@ -96,6 +103,7 @@ public enum Redactor {
         ]
         var seen: [RedactionCategory: [String: String]] = [
             .email: [:],
+            .code: [:],
             .phone: [:],
             .address: [:],
             .money: [:],
@@ -123,14 +131,15 @@ public enum Redactor {
         func applyPass(
             pattern: String,
             category: RedactionCategory,
-            caseInsensitive: Bool = false
+            caseInsensitive: Bool = false,
+            captureGroup: Int = 0
         ) {
             let options: NSRegularExpression.Options = caseInsensitive ? [.caseInsensitive] : []
             guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else {
                 return
             }
             result = transformNonPlaceholderSegments(in: result) { segment in
-                replaceMatches(in: segment, using: regex) { matchText in
+                replaceMatches(in: segment, using: regex, captureGroup: captureGroup) { matchText in
                     placeholder(for: category, rawMatch: matchText, caseInsensitive: caseInsensitive)
                 }
             }
@@ -138,6 +147,15 @@ public enum Redactor {
 
         // Pass 1: EMAIL
         applyPass(pattern: emailPattern, category: .email)
+        // Match labeled access codes before phone numbers and street addresses.
+        applyPass(pattern: accessCodePattern, category: .code, caseInsensitive: true, captureGroup: 2)
+        if let codes = seen[.code], !codes.isEmpty {
+            let values = codes.keys.sorted().joined(separator: "|")
+            applyPass(
+                pattern: #"(?<![A-Za-z0-9_-])(?:"# + values + #")(?![A-Za-z0-9_-])"#,
+                category: .code
+            )
+        }
         // Pass 2: PHONE
         applyPass(pattern: phonePattern, category: .phone)
         // Pass 3: ADDRESS
@@ -239,6 +257,7 @@ public enum Redactor {
     private static func replaceMatches(
         in input: String,
         using regex: NSRegularExpression,
+        captureGroup: Int = 0,
         replacement: (String) -> String
     ) -> String {
         let nsInput = input as NSString
@@ -251,14 +270,15 @@ public enum Redactor {
         var output = ""
         var cursor = 0
         for match in matches {
-            if match.range.location > cursor {
+            let range = match.range(at: captureGroup)
+            if range.location > cursor {
                 output += nsInput.substring(
-                    with: NSRange(location: cursor, length: match.range.location - cursor)
+                    with: NSRange(location: cursor, length: range.location - cursor)
                 )
             }
-            let matchedText = nsInput.substring(with: match.range)
+            let matchedText = nsInput.substring(with: range)
             output += replacement(matchedText)
-            cursor = match.range.location + match.range.length
+            cursor = range.location + range.length
         }
         if cursor < nsInput.length {
             output += nsInput.substring(

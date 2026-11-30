@@ -105,6 +105,8 @@ const HEALTH_REGEX = new RegExp(
 );
 
 const EMAIL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const ACCESS_CODE_REGEX =
+  /\b((?:(?:garage(?:\s+door)?|door|alarm|gate|access|pin)\s+code|pin)(?:\s+is)?(?:\s*[:=#]\s*|\s+)["']?)([0-9]{3,12})(?![A-Za-z0-9_-])/gi;
 const PHONE_REGEX =
   /(?:\+\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}\b/g;
 const ADDRESS_REGEX =
@@ -119,6 +121,10 @@ const CAPITALIZED_RUN_REGEX = /\b(?:[A-Z][a-z]+\s+)+[A-Z][a-z]+\b/g;
 // Matches either an already-inserted placeholder (to skip) or a target pattern.
 const PLACEHOLDER_TOKEN = /\[[A-Z]+_\d+\]/;
 
+export function containsNumericAccessCode(text) {
+  return String(text ?? '').search(ACCESS_CODE_REGEX) !== -1;
+}
+
 /**
  * Redact sensitive entities from text using deterministic passes defined in shared/redaction.md.
  *
@@ -130,6 +136,7 @@ export function redact(text) {
   const mapping = {};
   const counts = {
     EMAIL: 0,
+    CODE: 0,
     PHONE: 0,
     ADDRESS: 0,
     MONEY: 0,
@@ -139,6 +146,7 @@ export function redact(text) {
   // Per-category deduplication: normalized value -> placeholder
   const seen = {
     EMAIL: new Map(),
+    CODE: new Map(),
     PHONE: new Map(),
     ADDRESS: new Map(),
     MONEY: new Map(),
@@ -159,15 +167,14 @@ export function redact(text) {
     return placeholder;
   }
 
-  function applyPass(regex, category, { caseInsensitive = false, filter } = {}) {
+  function applyPass(regex, category, { caseInsensitive = false, preservePrefix = false } = {}) {
     // Split on existing placeholders so we never match inside them.
     const segments = result.split(/(\[[A-Z]+_\d+\])/g);
     for (let i = 0; i < segments.length; i += 1) {
       if (PLACEHOLDER_TOKEN.test(segments[i])) continue;
-      segments[i] = segments[i].replace(regex, (...args) => {
-        const match = args[0];
-        if (filter && !filter(...args)) {
-          return match;
+      segments[i] = segments[i].replace(regex, (match, prefix, value) => {
+        if (preservePrefix) {
+          return prefix + getPlaceholder(category, value, caseInsensitive);
         }
         return getPlaceholder(category, match, caseInsensitive);
       });
@@ -177,6 +184,13 @@ export function redact(text) {
 
   // Pass 1: EMAIL
   applyPass(EMAIL_REGEX, 'EMAIL');
+  // Match labeled access codes before phone numbers and street addresses.
+  applyPass(ACCESS_CODE_REGEX, 'CODE', { preservePrefix: true });
+  if (seen.CODE.size > 0) {
+    const codeValues = [...seen.CODE.keys()].join('|');
+    const repeats = new RegExp(`(?<![A-Za-z0-9_-])(?:${codeValues})(?![A-Za-z0-9_-])`, 'g');
+    applyPass(repeats, 'CODE');
+  }
   // Pass 2: PHONE
   applyPass(PHONE_REGEX, 'PHONE');
   // Pass 3: ADDRESS

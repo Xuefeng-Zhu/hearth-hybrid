@@ -6,6 +6,7 @@ import Helpers
 struct CloudToolTurnResult: Sendable, Equatable {
     let text: String
     let ranOn: ExecutionSide
+    let executionConfirmed: Bool
     let webSearches: [WebSearchResponse]
     let emailDrafts: [EmailDraft]
     let reminderProposals: [ReminderApprovalProposal]
@@ -16,6 +17,7 @@ struct CloudToolTurnResult: Sendable, Equatable {
     init(
         text: String,
         ranOn: ExecutionSide,
+        executionConfirmed: Bool = true,
         webSearches: [WebSearchResponse] = [],
         emailDrafts: [EmailDraft] = [],
         reminderProposals: [ReminderApprovalProposal] = [],
@@ -25,6 +27,7 @@ struct CloudToolTurnResult: Sendable, Equatable {
     ) {
         self.text = text
         self.ranOn = ranOn
+        self.executionConfirmed = executionConfirmed
         self.webSearches = webSearches
         self.emailDrafts = emailDrafts
         self.reminderProposals = reminderProposals

@@ -41,7 +41,7 @@ final class RedactionTests: XCTestCase {
     func testAllSharedRedactionVectorsAndRoundTripReinsert() throws {
         let data = try loadResource("redaction-test-vectors")
         let vectorFile = try JSONDecoder().decode(RedactionVectorFile.self, from: data)
-        XCTAssertEqual(vectorFile.vectors.count, 8, "Expected all 8 shared redaction vectors")
+        XCTAssertEqual(vectorFile.vectors.count, 9, "Expected all 9 shared redaction vectors")
 
         for vector in vectorFile.vectors {
             let result = Redactor.redact(vector.input)

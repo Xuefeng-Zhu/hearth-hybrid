@@ -60,6 +60,11 @@ object Redactor {
     private val EMAIL_REGEX =
         Regex("""\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b""")
 
+    private val ACCESS_CODE_REGEX = Regex(
+        """\b((?:(?:garage(?:\s+door)?|door|alarm|gate|access|pin)\s+code|pin)(?:\s+is)?(?:\s*[:=#]\s*|\s+)["']?)([0-9]{3,12})(?![A-Za-z0-9_-])""",
+        RegexOption.IGNORE_CASE,
+    )
+
     private val PHONE_REGEX =
         Regex("""(?:\+\d{1,3}[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}\b""")
 
@@ -88,6 +93,8 @@ object Redactor {
 
     private val WHITESPACE_REGEX = Regex("""\s+""")
 
+    fun containsNumericAccessCode(text: String): Boolean = ACCESS_CODE_REGEX.containsMatchIn(text)
+
     /**
      * Redact sensitive entities from [text] using deterministic passes defined in
      * `shared/redaction.md`. Existing `[CATEGORY_N]` placeholders are never matched again.
@@ -97,6 +104,7 @@ object Redactor {
         val mapping = linkedMapOf<String, String>()
         val counts = linkedMapOf(
             "EMAIL" to 0,
+            "CODE" to 0,
             "PHONE" to 0,
             "ADDRESS" to 0,
             "MONEY" to 0,
@@ -105,6 +113,7 @@ object Redactor {
         )
         val seen = mapOf(
             "EMAIL" to hashMapOf<String, String>(),
+            "CODE" to hashMapOf<String, String>(),
             "PHONE" to hashMapOf<String, String>(),
             "ADDRESS" to hashMapOf<String, String>(),
             "MONEY" to hashMapOf<String, String>(),
@@ -133,16 +142,32 @@ object Redactor {
             regex: Regex,
             category: String,
             caseInsensitive: Boolean = false,
+            preservePrefix: Boolean = false,
         ) {
             result = transformOutsidePlaceholders(result) { segment ->
                 regex.replace(segment) { match ->
-                    getPlaceholder(category, match.value, caseInsensitive)
+                    if (preservePrefix) {
+                        val (prefix, value) = match.destructured
+                        prefix + getPlaceholder(category, value, caseInsensitive)
+                    } else {
+                        getPlaceholder(category, match.value, caseInsensitive)
+                    }
                 }
             }
         }
 
         // Pass 1: EMAIL
         applyPass(EMAIL_REGEX, "EMAIL")
+        // Match labeled access codes before phone numbers and street addresses.
+        applyPass(ACCESS_CODE_REGEX, "CODE", preservePrefix = true)
+        val accessCodes = seen.getValue("CODE")
+        if (accessCodes.isNotEmpty()) {
+            val values = accessCodes.keys.joinToString("|") { Regex.escape(it) }
+            val standaloneCode = Regex("(?<![A-Za-z0-9_-])(?:$values)(?![A-Za-z0-9_-])")
+            result = transformOutsidePlaceholders(result) { segment ->
+                standaloneCode.replace(segment) { accessCodes.getValue(it.value) }
+            }
+        }
         // Pass 2: PHONE
         applyPass(PHONE_REGEX, "PHONE")
         // Pass 3: ADDRESS

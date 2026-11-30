@@ -1842,6 +1842,8 @@ class HearthViewModel(
         initialThreadId: String?,
         initialThreadTitle: String,
     ) {
+        if (!result.canSyncThreadTurn()) return
+
         viewModelScope.launch {
             try {
                 var threadId = initialThreadId ?: _uiState.value.currentThreadId

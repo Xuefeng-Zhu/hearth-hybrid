@@ -6,6 +6,7 @@ import com.frankzhu.hearthhybrid.data.ToolsStatus
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.InferenceMode
+import com.google.firebase.ai.InferenceSource
 import com.google.firebase.ai.OnDeviceConfig
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.ondevice.DownloadStatus // VERIFY: package in firebase-ai-ondevice:16.0.0-beta08
@@ -51,7 +52,16 @@ sealed interface OnDeviceDownloadEvent {
 data class AiGenerationResult(
     val text: String,
     val ranOn: RanOn,
+    val cloudVerified: Boolean = false,
 )
+
+@OptIn(PublicPreviewAPI::class)
+internal val GenerateContentResponse.reportedSide: RanOn?
+    get() = when (inferenceSource) {
+        InferenceSource.ON_DEVICE -> RanOn.DEVICE
+        InferenceSource.IN_CLOUD -> RanOn.CLOUD
+        else -> null
+    }
 
 /**
  * Abstraction over Firebase AI Logic so all Firebase AI SDK calls stay isolated
@@ -69,7 +79,11 @@ interface HybridAiClient {
         toolsStatus: ToolsStatus?,
     ): CloudToolTurnResult {
         val fallback = generate(AiRole.CLOUD, prompt)
-        return CloudToolTurnResult(text = fallback.text, ranOn = fallback.ranOn)
+        return CloudToolTurnResult(
+            text = fallback.text,
+            ranOn = fallback.ranOn,
+            cloudVerified = fallback.cloudVerified,
+        )
     }
 }
 
@@ -173,8 +187,12 @@ class FirebaseHybridAiClient(
 
         val response = model.generateContent(effectivePrompt)
         val text = response.text?.trim().orEmpty()
-        val ranOn = detectRanOn(response, defaultSide)
-        return AiGenerationResult(text = text, ranOn = ranOn)
+        val reportedSide = response.reportedSide
+        return AiGenerationResult(
+            text = text,
+            ranOn = reportedSide ?: defaultSide,
+            cloudVerified = reportedSide == RanOn.CLOUD,
+        )
     }
 
     /**
@@ -190,7 +208,11 @@ class FirebaseHybridAiClient(
         val tools = CloudFunctionCalling.buildToolsForStatus(toolsStatus, showEmail = showEmail)
         if (tools.isEmpty() || spriteClient == null) {
             val plain = generate(AiRole.CLOUD, prompt)
-            return CloudToolTurnResult(text = plain.text, ranOn = plain.ranOn)
+            return CloudToolTurnResult(
+                text = plain.text,
+                ranOn = plain.ranOn,
+                cloudVerified = plain.cloudVerified,
+            )
         }
 
         val cacheKey = (toolsStatus?.webSearchAvailable == true) to ((toolsStatus?.sendEmailAvailable == true) && showEmail)
@@ -208,28 +230,7 @@ class FirebaseHybridAiClient(
             model = toolModel,
             prompt = prompt,
             spriteClient = spriteClient,
-            detectRanOn = ::detectRanOn,
         )
-    }
-
-    private fun detectRanOn(
-        response: GenerateContentResponse,
-        defaultSide: RanOn,
-    ): RanOn {
-        return try {
-            val getter = response.javaClass.methods.firstOrNull { method ->
-                method.parameterCount == 0 &&
-                    (method.name == "getInferenceSource" || method.name == "inferenceSource")
-            }
-            val value = getter?.invoke(response)?.toString()?.uppercase() ?: return defaultSide
-            when {
-                "ON_DEVICE" in value || "DEVICE" in value -> RanOn.DEVICE
-                "IN_CLOUD" in value || "CLOUD" in value -> RanOn.CLOUD
-                else -> defaultSide
-            }
-        } catch (_: Throwable) {
-            defaultSide
-        }
     }
 
     private fun extractBytesDownloaded(status: Any): Long? {

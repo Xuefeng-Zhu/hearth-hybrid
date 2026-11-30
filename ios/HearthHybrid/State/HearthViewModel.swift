@@ -646,7 +646,7 @@ final class HearthViewModel {
     }
 
     private func persistTurnToCurrentThread(userPrompt: String, response: AssistantResponse) async {
-        guard isOnline && spriteOnline else { return }
+        guard isOnline, spriteOnline, response.canSyncTranscript else { return }
 
         do {
             let targetThreadID: String

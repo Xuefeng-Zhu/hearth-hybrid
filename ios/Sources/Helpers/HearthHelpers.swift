@@ -418,7 +418,7 @@ public enum HearthHelpers {
 
     public static func containsPreRedactedPlaceholder(_ text: String) -> Bool {
         guard let regex = try? NSRegularExpression(
-            pattern: #"\[(?:EMAIL|PHONE|ADDRESS|MONEY|HEALTH|PERSON)_\d+\]"#
+            pattern: #"\[(?:EMAIL|CODE|PHONE|ADDRESS|MONEY|HEALTH|PERSON)_\d+\]"#
         ) else {
             return false
         }

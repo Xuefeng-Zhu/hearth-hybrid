@@ -38,6 +38,7 @@ data class AssistantResult(
     val latencyMs: Int,
     val classifier: ClassifierResult,
     val usedFallbackClassifier: Boolean,
+    val cloudVerified: Boolean = false,
     val redactedPrompt: String? = null,
     val redactionMapping: Map<String, String> = emptyMap(),
     val tokensLocal: Int = 0,
@@ -47,6 +48,10 @@ data class AssistantResult(
     val approvals: List<ToolApprovalProposal> = emptyList(),
     val toolRounds: Int = 0,
 ) {
+    fun canSyncThreadTurn(): Boolean =
+        cloudVerified && actualSide == ActualSide.CLOUD && !classifier.sensitive &&
+            (routeDecision.route == RouteKind.CLOUD || routeDecision.route == RouteKind.HYBRID)
+
     fun canBeSavedAsArtifact(): Boolean = HearthHelpers.canSaveReply(
         route = routeDecision.route,
         actualSide = actualSide,
@@ -112,6 +117,7 @@ class AssistantOrchestrator(
 
         var text = ""
         var ranOn = RanOn.DEVICE
+        var cloudVerified = false
         var redactedPrompt: String? = null
         var redactionMapping: Map<String, String> = emptyMap()
         var tokensLocal = 0
@@ -142,6 +148,7 @@ class AssistantOrchestrator(
                 val res = aiClient.generate(AiRole.HYBRID, fullPrompt)
                 text = res.text
                 ranOn = res.ranOn
+                cloudVerified = res.cloudVerified
                 val total = estimateTokens(fullPrompt) + estimateTokens(text)
                 if (ranOn == RanOn.DEVICE) tokensLocal = total else tokensCloud = total
             }
@@ -208,6 +215,7 @@ class AssistantOrchestrator(
                 )
                 text = cloudRes.text
                 ranOn = cloudRes.ranOn
+                cloudVerified = cloudRes.cloudVerified
                 webSearches = cloudRes.webSearches
                 emailDrafts = cloudRes.emailDrafts
                 approvals = cloudRes.approvals
@@ -252,6 +260,7 @@ class AssistantOrchestrator(
             latencyMs = latencyMs,
             classifier = classifier,
             usedFallbackClassifier = usedFallbackClassifier,
+            cloudVerified = cloudVerified,
             redactedPrompt = redactedPrompt,
             redactionMapping = redactionMapping,
             tokensLocal = tokensLocal,
@@ -307,7 +316,7 @@ class AssistantOrchestrator(
                 val res = aiClient.generate(AiRole.CLASSIFIER, prompt)
                 val parsed = FallbackClassifier.parseClassifierJson(res.text)
                 if (parsed != null) {
-                    return parsed to false
+                    return FallbackClassifier.classify(prompt, onDeviceResult = parsed) to false
                 }
             } catch (_: Throwable) {
                 // On-device classifier unavailable; fall back to local keyword/regex classifier.
@@ -332,6 +341,6 @@ class AssistantOrchestrator(
     }
 
     companion object {
-        private val PRE_REDACTED_REGEX = Regex("""\[(?:EMAIL|PHONE|ADDRESS|MONEY|HEALTH|PERSON)_\d+]""")
+        private val PRE_REDACTED_REGEX = Regex("""\[(?:EMAIL|PHONE|ADDRESS|MONEY|HEALTH|PERSON|CODE)_\d+]""")
     }
 }

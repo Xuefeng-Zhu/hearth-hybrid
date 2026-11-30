@@ -85,6 +85,16 @@
       "input": "Give me a 5-day vegetarian dinner plan with quick prep times.",
       "expected_redacted": "Give me a 5-day vegetarian dinner plan with quick prep times.",
       "expected_mapping": {}
+    },
+    {
+      "id": "r09_labeled_numeric_access_codes",
+      "description": "Redacts and restores labeled access codes while preserving repeated values and leading zeros",
+      "input": "Plan a guest arrival checklist. The garage code is 4821, the door code: 0421, and the alarm code is 4821. Repeat 4821 and 0421.",
+      "expected_redacted": "Plan a guest arrival checklist. The garage code is [CODE_1], the door code: [CODE_2], and the alarm code is [CODE_1]. Repeat [CODE_1] and [CODE_2].",
+      "expected_mapping": {
+        "[CODE_1]": "4821",
+        "[CODE_2]": "0421"
+      }
     }
   ]
 }

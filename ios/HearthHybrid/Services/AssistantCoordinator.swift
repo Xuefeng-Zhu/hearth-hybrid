@@ -23,6 +23,7 @@ struct AssistantResponse: Sendable, Equatable {
     let text: String
     let routeDecision: RouteDecision
     let ranOn: ExecutionSide
+    let executionConfirmed: Bool
     let actualSide: ActualSide
     let badge: String
     let latencyMs: Int
@@ -37,6 +38,12 @@ struct AssistantResponse: Sendable, Equatable {
     let reminderProposals: [ReminderApprovalProposal]
     let memoryProposals: [MemoryApprovalProposal]
     let toolRounds: Int
+
+    var canSyncTranscript: Bool {
+        executionConfirmed && actualSide == .cloud && !classifier.sensitive &&
+            redactedPrompt == nil && redactionMapping?.isEmpty != false &&
+            (routeDecision.route == .cloud || routeDecision.route == .hybrid)
+    }
 
     var canBeSavedAsArtifact: Bool {
         HearthHelpers.canSaveReply(
@@ -100,6 +107,7 @@ struct AssistantCoordinator: Sendable {
 
         var replyText = ""
         var ranOn: ExecutionSide = .device
+        var executionConfirmed = false
         var redactedPrompt: String?
         var redactionMapping: [String: String]?
         var tokensLocal = 0
@@ -124,6 +132,7 @@ struct AssistantCoordinator: Sendable {
                 ? output.text
                 : Redactor.reinsert(output.text, mapping: initialRedactionMapping)
             ranOn = output.ranOn
+            executionConfirmed = output.executionConfirmed
             tokensLocal = estimateTokens(fullPrompt) + estimateTokens(replyText)
 
         case .hybrid:
@@ -131,6 +140,7 @@ struct AssistantCoordinator: Sendable {
             let output = try await ai.generate(role: .hybrid, prompt: fullPrompt)
             replyText = output.text
             ranOn = output.ranOn
+            executionConfirmed = output.executionConfirmed
             let totalTokens = estimateTokens(fullPrompt) + estimateTokens(replyText)
             if ranOn == .device {
                 tokensLocal = totalTokens
@@ -157,6 +167,7 @@ struct AssistantCoordinator: Sendable {
                 spriteConnected: spriteConnected
             )
             ranOn = cloudResult.ranOn
+            executionConfirmed = cloudResult.executionConfirmed
             webSearches = cloudResult.webSearches
             emailDrafts = cloudResult.emailDrafts.map { draft in
                 EmailDraft(
@@ -205,6 +216,7 @@ struct AssistantCoordinator: Sendable {
             )
             replyText = cloudResult.text
             ranOn = cloudResult.ranOn
+            executionConfirmed = cloudResult.executionConfirmed
             webSearches = cloudResult.webSearches
             emailDrafts = cloudResult.emailDrafts
             reminderProposals = cloudResult.reminderProposals
@@ -268,6 +280,7 @@ struct AssistantCoordinator: Sendable {
             text: replyText,
             routeDecision: routeDecision,
             ranOn: ranOn,
+            executionConfirmed: executionConfirmed,
             actualSide: actualSide,
             badge: badge,
             latencyMs: latencyMs,
@@ -293,7 +306,9 @@ struct AssistantCoordinator: Sendable {
     ) async throws -> CloudToolTurnResult {
         guard online, !keepOnDevice, spriteConnected, let toolAI = ai as? any CloudToolCapableAI else {
             let output = try await ai.generate(role: .cloud, prompt: prompt)
-            return CloudToolTurnResult(text: output.text, ranOn: output.ranOn)
+            return CloudToolTurnResult(
+                text: output.text, ranOn: output.ranOn, executionConfirmed: output.executionConfirmed
+            )
         }
 
         let status = await resolveToolsStatus()
@@ -316,7 +331,7 @@ struct AssistantCoordinator: Sendable {
             do {
                 let output = try await ai.generate(role: .classifier, prompt: prompt)
                 if let parsed = FallbackClassifier.parseClassifierJSON(output.text) {
-                    return (parsed, false)
+                    return (FallbackClassifier.classify(prompt, onDeviceResult: parsed), false)
                 }
             } catch {
                 // On-device classifier unavailable; fall back to local regex/keywords.

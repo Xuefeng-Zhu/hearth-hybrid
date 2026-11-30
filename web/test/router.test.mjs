@@ -42,6 +42,20 @@ test('classifyPromptFallback detects sensitive health/money prompts', () => {
   assert.equal(res.complexity, 'high');
 });
 
+test('labeled garage codes remain sensitive when the classifier misses them', () => {
+  const prompt = 'Remember my garage code is 4821';
+  const routeFor = (classifier) =>
+    routeRequest({ online: true, keepOnDevice: false, classifier }).route;
+  const onDeviceResult = { sensitive: false, complexity: 'low', needs_world_knowledge: false };
+
+  assert.equal(routeFor(classifyPromptFallback(prompt)), 'local');
+  assert.equal(routeFor(classifyPromptFallback(prompt, onDeviceResult)), 'local');
+  assert.equal(
+    routeFor(classifyPromptFallback(prompt, { ...onDeviceResult, complexity: 'high' })),
+    'redact_then_cloud'
+  );
+});
+
 test('classifyPromptFallback detects simple non-sensitive household prompt', () => {
   const res = classifyPromptFallback('Remind me to take out the trash at 7pm');
   assert.equal(res.sensitive, false);

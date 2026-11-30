@@ -6,6 +6,8 @@
  * the on-device classifier model is unavailable (never calls cloud to classify).
  */
 
+import { containsNumericAccessCode } from './redact.js';
+
 export const DEFAULT_POLICY = {
   version: '1.0.0',
   routes: {
@@ -173,7 +175,7 @@ const SENSITIVE_PATTERNS = [
   /\b\d{1,5}\s+(?:[A-Z][a-zA-Z0-9]+\s+){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Terrace|Ter|Place|Pl)\.?\b/, // address
   /\b(?:asthma|diabetes|adhd|eczema|migraine|anxiety|depression|peanut allergy|shellfish allergy|gluten intolerance|lactose intolerance|high blood pressure|hypertension|albuterol|insulin|amoxicillin|ibuprofen|epipen|inhaler|zoloft|adderall|ritalin|metformin|lisinopril|prescription|biopsy|mri|therapy|doctor|pediatrician|medication|diagnosis|symptoms|ssn|social security|bank account|routing number|password|pin code|door code|alarm code|salary|mortgage|tuition|daycare bill|medical bill|privat(?:e|ely))\b/i,
   /\b(?:Dr|Mr|Mrs|Ms|Prof)\.?\s+[A-Z][a-z]+/,
-  /\[(?:EMAIL|PHONE|ADDRESS|MONEY|HEALTH|PERSON)_\d+\]/,
+  /\[(?:EMAIL|CODE|PHONE|ADDRESS|MONEY|HEALTH|PERSON)_\d+\]/,
 ];
 
 const HIGH_COMPLEXITY_PATTERNS = [
@@ -185,13 +187,19 @@ const WORLD_KNOWLEDGE_PATTERNS = [
 ];
 
 /**
- * Deterministic keyword/regex classifier fallback when on-device model is unavailable.
+ * Use the on-device classifier result when available, with a local check for numeric access codes.
  * @param {string} prompt
+ * @param {{ sensitive: boolean, complexity: 'low'|'high', needs_world_knowledge: boolean }} [onDeviceResult]
  * @returns {{ sensitive: boolean, complexity: 'low'|'high', needs_world_knowledge: boolean }}
  */
-export function classifyPromptFallback(prompt) {
+export function classifyPromptFallback(prompt, onDeviceResult) {
   const text = String(prompt ?? '').trim();
-  const sensitive = SENSITIVE_PATTERNS.some((re) => re.test(text));
+  const containsCode = containsNumericAccessCode(text);
+  if (onDeviceResult) {
+    return { ...onDeviceResult, sensitive: onDeviceResult.sensitive || containsCode };
+  }
+
+  const sensitive = containsCode || SENSITIVE_PATTERNS.some((re) => re.test(text));
   const wordCount = text ? text.split(/\s+/).length : 0;
   const complexity =
     wordCount >= 24 || HIGH_COMPLEXITY_PATTERNS.some((re) => re.test(text))

@@ -692,6 +692,16 @@ export function createThreadsController(deps) {
   }
 
   async function recordTurn({ userText, assistantRes }) {
+    // Store only public turns whose cloud execution Firebase actually reported.
+    const route = assistantRes?.routeDecision?.route;
+    if (
+      assistantRes?.cloudExecutionConfirmed !== true ||
+      assistantRes.actualSide !== 'cloud' ||
+      assistantRes.classifier?.sensitive !== false ||
+      (route !== 'cloud' && route !== 'hybrid')
+    ) {
+      return;
+    }
     if (!isSpriteOnline() || unavailable) return;
     try {
       let threadId = currentThread.virtual ? null : currentThread.id;

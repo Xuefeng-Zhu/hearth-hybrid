@@ -173,4 +173,31 @@ class RouterVectorsTest {
         assertNull(FallbackClassifier.parseClassifierJson("not json at all"))
         assertNull(FallbackClassifier.parseClassifierJson("""{"sensitive": true, "complexity": "medium", "needs_world_knowledge": false}"""))
     }
+
+    @Test
+    fun labeledGarageCodesRemainSensitiveWhenClassifierMissesThem() {
+        val prompt = "Remember my garage code is 4821"
+        fun routeFor(classifier: ClassifierResult, onDeviceAvailable: Boolean = true): RouteKind = Router.route(
+            RouteRequest(
+                online = true,
+                keepOnDevice = false,
+                classifier = classifier,
+                onDeviceAvailable = onDeviceAvailable,
+            )
+        ).route
+        val low = ClassifierResult(false, Complexity.LOW, false)
+        val high = low.copy(complexity = Complexity.HIGH)
+
+        assertEquals(RouteKind.LOCAL, routeFor(FallbackClassifier.classify(prompt)))
+        assertEquals(RouteKind.LOCAL, routeFor(FallbackClassifier.classify(prompt, onDeviceResult = low)))
+        assertEquals(
+            RouteKind.REDACT_THEN_CLOUD,
+            routeFor(FallbackClassifier.classify(prompt), onDeviceAvailable = false),
+        )
+        assertTrue(FallbackClassifier.classify("Use [CODE_1]").sensitive)
+        assertEquals(
+            RouteKind.REDACT_THEN_CLOUD,
+            routeFor(FallbackClassifier.classify(prompt, onDeviceResult = high)),
+        )
+    }
 }

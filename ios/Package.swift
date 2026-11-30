@@ -29,6 +29,7 @@ let package = Package(
     targets: [
         .target(
             name: "Router",
+            dependencies: ["Redaction"],
             path: "Sources/Router"
         ),
         .target(

@@ -28,7 +28,7 @@ object FallbackClassifier {
         // Titled person name
         Regex("""\b(?:Dr|Mr|Mrs|Ms|Prof)\.?\s+[A-Z][a-z]+"""),
         // Pre-redacted privacy placeholders
-        Regex("""\[(?:EMAIL|PHONE|ADDRESS|MONEY|HEALTH|PERSON)_\d+\]"""),
+        Regex("""\[(?:EMAIL|PHONE|ADDRESS|MONEY|HEALTH|PERSON|CODE)_\d+\]"""),
     )
 
     private val HIGH_COMPLEXITY_PATTERNS = listOf(
@@ -52,9 +52,14 @@ object FallbackClassifier {
     private val COMPLEXITY_FIELD_REGEX = Regex(""""complexity"\s*:\s*"(low|high)"""")
     private val WORLD_KNOWLEDGE_FIELD_REGEX = Regex(""""needs_world_knowledge"\s*:\s*(true|false)""")
 
-    fun classify(prompt: String): ClassifierResult {
+    fun classify(prompt: String, onDeviceResult: ClassifierResult? = null): ClassifierResult {
         val text = prompt.trim()
-        val sensitive = SENSITIVE_PATTERNS.any { it.containsMatchIn(text) }
+        val containsCode = Redactor.containsNumericAccessCode(text)
+        if (onDeviceResult != null) {
+            return onDeviceResult.copy(sensitive = onDeviceResult.sensitive || containsCode)
+        }
+
+        val sensitive = containsCode || SENSITIVE_PATTERNS.any { it.containsMatchIn(text) }
         val wordCount = if (text.isEmpty()) 0 else text.split(WHITESPACE_REGEX).size
         val complexity = if (wordCount >= 24 || HIGH_COMPLEXITY_PATTERNS.any { it.containsMatchIn(text) }) {
             Complexity.HIGH
