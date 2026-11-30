@@ -63,6 +63,7 @@ data class RouteRequest(
     val online: Boolean,
     val keepOnDevice: Boolean,
     val classifier: ClassifierResult,
+    val onDeviceAvailable: Boolean = true,
 )
 
 data class RouteRule(
@@ -110,6 +111,25 @@ object Router {
                 route = RouteKind.LOCAL,
                 badge = BADGE_OFFLINE_FALLBACK,
                 reason = "Device is offline; running on device.",
+            ),
+            RouteRule(
+                id = "ondevice_unavailable_sensitive",
+                description = "No on-device model on this device; private request is redacted on device (regex) before falling back to cloud.",
+                conditions = mapOf(
+                    "onDeviceAvailable" to false,
+                    "classifier.sensitive" to true,
+                ),
+                route = RouteKind.REDACT_THEN_CLOUD,
+                badge = BADGE_REDACTED_CLOUD,
+                reason = "No on-device model here; private details redacted before cloud.",
+            ),
+            RouteRule(
+                id = "ondevice_unavailable_cloud",
+                description = "No on-device model on this device; fall back to cloud by default.",
+                conditions = mapOf("onDeviceAvailable" to false),
+                route = RouteKind.CLOUD,
+                badge = BADGE_CLOUD,
+                reason = "No on-device model on this device; using cloud.",
             ),
             RouteRule(
                 id = "sensitive_low_local",
@@ -210,6 +230,7 @@ object Router {
     private fun lookup(request: RouteRequest, dottedKey: String): Any? = when (dottedKey) {
         "online" -> request.online
         "keepOnDevice" -> request.keepOnDevice
+        "onDeviceAvailable" -> request.onDeviceAvailable
         "classifier.sensitive" -> request.classifier.sensitive
         "classifier.complexity" -> request.classifier.complexity.wireValue
         "classifier.needs_world_knowledge" -> request.classifier.needsWorldKnowledge

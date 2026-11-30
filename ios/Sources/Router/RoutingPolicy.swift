@@ -37,12 +37,34 @@ public struct ClassifierResult: Codable, Sendable, Equatable {
 public struct RoutingRequest: Codable, Sendable, Equatable {
     public let online: Bool
     public let keepOnDevice: Bool
+    public let onDeviceAvailable: Bool
     public let classifier: ClassifierResult
 
-    public init(online: Bool, keepOnDevice: Bool, classifier: ClassifierResult) {
+    enum CodingKeys: String, CodingKey {
+        case online
+        case keepOnDevice
+        case onDeviceAvailable
+        case classifier
+    }
+
+    public init(
+        online: Bool,
+        keepOnDevice: Bool,
+        onDeviceAvailable: Bool = true,
+        classifier: ClassifierResult
+    ) {
         self.online = online
         self.keepOnDevice = keepOnDevice
+        self.onDeviceAvailable = onDeviceAvailable
         self.classifier = classifier
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.online = try container.decode(Bool.self, forKey: .online)
+        self.keepOnDevice = try container.decode(Bool.self, forKey: .keepOnDevice)
+        self.onDeviceAvailable = try container.decodeIfPresent(Bool.self, forKey: .onDeviceAvailable) ?? true
+        self.classifier = try container.decode(ClassifierResult.self, forKey: .classifier)
     }
 }
 
@@ -204,6 +226,25 @@ public struct RoutingPolicy: Codable, Sendable, Equatable {
                 reason: "Device is offline; running on device."
             ),
             RoutingRule(
+                id: "ondevice_unavailable_sensitive",
+                description: "No on-device model on this device; private request is redacted on device (regex) before falling back to cloud.",
+                when: [
+                    "onDeviceAvailable": .bool(false),
+                    "classifier.sensitive": .bool(true),
+                ],
+                route: .redactThenCloud,
+                badge: "Redacted → Cloud",
+                reason: "No on-device model here; private details redacted before cloud."
+            ),
+            RoutingRule(
+                id: "ondevice_unavailable_cloud",
+                description: "No on-device model on this device; fall back to cloud by default.",
+                when: ["onDeviceAvailable": .bool(false)],
+                route: .cloud,
+                badge: "Cloud",
+                reason: "No on-device model on this device; using cloud."
+            ),
+            RoutingRule(
                 id: "sensitive_low_local",
                 description: "Private or sensitive request with low complexity stays strictly on device.",
                 when: [
@@ -293,6 +334,8 @@ public enum SmartRouter {
             return .bool(request.online)
         case "keepOnDevice":
             return .bool(request.keepOnDevice)
+        case "onDeviceAvailable":
+            return .bool(request.onDeviceAvailable)
         case "classifier.sensitive":
             return .bool(request.classifier.sensitive)
         case "classifier.complexity":

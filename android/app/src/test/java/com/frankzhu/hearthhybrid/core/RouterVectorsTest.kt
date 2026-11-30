@@ -62,7 +62,7 @@ class RouterVectorsTest {
         val jsonPolicy = loadPolicyFromJson()
         val root = JSONObject(loadResourceText("router-test-vectors.json"))
         val vectors = root.getJSONArray("vectors")
-        assertTrue("Expected at least 20 shared router vectors", vectors.length() >= 20)
+        assertEquals("Expected all 26 shared router vectors", 26, vectors.length())
 
         for (i in 0 until vectors.length()) {
             val vec = vectors.getJSONObject(i)
@@ -71,9 +71,16 @@ class RouterVectorsTest {
             val cls = input.getJSONObject("classifier")
             val expected = vec.getJSONObject("expected")
 
+            val onDeviceAvailable = if (input.has("onDeviceAvailable") && !input.isNull("onDeviceAvailable")) {
+                input.getBoolean("onDeviceAvailable")
+            } else {
+                true
+            }
+
             val request = RouteRequest(
                 online = input.getBoolean("online"),
                 keepOnDevice = input.getBoolean("keepOnDevice"),
+                onDeviceAvailable = onDeviceAvailable,
                 classifier = ClassifierResult(
                     sensitive = cls.getBoolean("sensitive"),
                     complexity = Complexity.fromWire(cls.getString("complexity")),
@@ -122,6 +129,14 @@ class RouterVectorsTest {
             )
         )
         assertEquals(ActualSide.OFFLINE_FALLBACK to "Offline fallback", Router.resolveActualOutcome(offlineDecision, RanOn.DEVICE))
+
+        val defaultAvailableRequest = RouteRequest(
+            online = true,
+            keepOnDevice = false,
+            classifier = ClassifierResult(true, Complexity.LOW, false),
+        )
+        assertTrue(defaultAvailableRequest.onDeviceAvailable)
+        assertEquals("sensitive_low_local", Router.route(defaultAvailableRequest).ruleId)
     }
 
     @Test

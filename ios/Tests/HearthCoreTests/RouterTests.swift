@@ -47,7 +47,7 @@ final class RouterTests: XCTestCase {
 
         let vectorsData = try loadResource("router-test-vectors")
         let vectorFile = try JSONDecoder().decode(RouterVectorFile.self, from: vectorsData)
-        XCTAssertEqual(vectorFile.vectors.count, 22, "Expected all 22 shared router vectors")
+        XCTAssertEqual(vectorFile.vectors.count, 26, "Expected all 26 shared router vectors")
 
         for vector in vectorFile.vectors {
             let loadedDecision = try SmartRouter.route(vector.input, policy: loadedPolicy)
@@ -59,6 +59,25 @@ final class RouterTests: XCTestCase {
             let defaultDecision = try SmartRouter.route(vector.input, policy: .default)
             XCTAssertEqual(defaultDecision, loadedDecision, "[\(vector.id)] built-in default policy drifted from routing-policy.json")
         }
+    }
+
+    func testMissingOnDeviceAvailableDefaultsToTrue() throws {
+        let rawWithoutFlag = """
+        {
+          "online": true,
+          "keepOnDevice": false,
+          "classifier": {
+            "sensitive": true,
+            "complexity": "low",
+            "needs_world_knowledge": false
+          }
+        }
+        """
+        let decoded = try JSONDecoder().decode(RoutingRequest.self, from: Data(rawWithoutFlag.utf8))
+        XCTAssertTrue(decoded.onDeviceAvailable)
+        let decision = try SmartRouter.route(decoded)
+        XCTAssertEqual(decision.ruleID, "sensitive_low_local")
+        XCTAssertEqual(decision.route, .local)
     }
 
     func testFallbackClassifierMatchesExpectedSignals() {

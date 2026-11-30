@@ -8,9 +8,17 @@
       "input": {
         "online": true,
         "keepOnDevice": true,
-        "classifier": { "sensitive": false, "complexity": "low", "needs_world_knowledge": false }
+        "classifier": {
+          "sensitive": false,
+          "complexity": "low",
+          "needs_world_knowledge": false
+        }
       },
-      "expected": { "route": "local", "badge": "On device", "rule_id": "user_keep_on_device" }
+      "expected": {
+        "route": "local",
+        "badge": "On device",
+        "rule_id": "user_keep_on_device"
+      }
     },
     {
       "id": "v02_keep_on_device_complex_cloud_candidate",
@@ -18,9 +26,17 @@
       "input": {
         "online": true,
         "keepOnDevice": true,
-        "classifier": { "sensitive": false, "complexity": "high", "needs_world_knowledge": true }
+        "classifier": {
+          "sensitive": false,
+          "complexity": "high",
+          "needs_world_knowledge": true
+        }
       },
-      "expected": { "route": "local", "badge": "On device", "rule_id": "user_keep_on_device" }
+      "expected": {
+        "route": "local",
+        "badge": "On device",
+        "rule_id": "user_keep_on_device"
+      }
     },
     {
       "id": "v03_keep_on_device_sensitive_high",
@@ -28,9 +44,17 @@
       "input": {
         "online": true,
         "keepOnDevice": true,
-        "classifier": { "sensitive": true, "complexity": "high", "needs_world_knowledge": false }
+        "classifier": {
+          "sensitive": true,
+          "complexity": "high",
+          "needs_world_knowledge": false
+        }
       },
-      "expected": { "route": "local", "badge": "On device", "rule_id": "user_keep_on_device" }
+      "expected": {
+        "route": "local",
+        "badge": "On device",
+        "rule_id": "user_keep_on_device"
+      }
     },
     {
       "id": "v04_keep_on_device_while_offline",
@@ -38,9 +62,17 @@
       "input": {
         "online": false,
         "keepOnDevice": true,
-        "classifier": { "sensitive": false, "complexity": "high", "needs_world_knowledge": false }
+        "classifier": {
+          "sensitive": false,
+          "complexity": "high",
+          "needs_world_knowledge": false
+        }
       },
-      "expected": { "route": "local", "badge": "On device", "rule_id": "user_keep_on_device" }
+      "expected": {
+        "route": "local",
+        "badge": "On device",
+        "rule_id": "user_keep_on_device"
+      }
     },
     {
       "id": "v05_keep_on_device_sensitive_low_offline",
@@ -48,9 +80,17 @@
       "input": {
         "online": false,
         "keepOnDevice": true,
-        "classifier": { "sensitive": true, "complexity": "low", "needs_world_knowledge": false }
+        "classifier": {
+          "sensitive": true,
+          "complexity": "low",
+          "needs_world_knowledge": false
+        }
       },
-      "expected": { "route": "local", "badge": "On device", "rule_id": "user_keep_on_device" }
+      "expected": {
+        "route": "local",
+        "badge": "On device",
+        "rule_id": "user_keep_on_device"
+      }
     },
     {
       "id": "v06_offline_simple_non_sensitive",
@@ -58,9 +98,17 @@
       "input": {
         "online": false,
         "keepOnDevice": false,
-        "classifier": { "sensitive": false, "complexity": "low", "needs_world_knowledge": false }
+        "classifier": {
+          "sensitive": false,
+          "complexity": "low",
+          "needs_world_knowledge": false
+        }
       },
-      "expected": { "route": "local", "badge": "Offline fallback", "rule_id": "offline_fallback" }
+      "expected": {
+        "route": "local",
+        "badge": "Offline fallback",
+        "rule_id": "offline_fallback"
+      }
     },
     {
       "id": "v07_offline_complex_non_sensitive",
@@ -68,9 +116,17 @@
       "input": {
         "online": false,
         "keepOnDevice": false,
-        "classifier": { "sensitive": false, "complexity": "high", "needs_world_knowledge": false }
+        "classifier": {
+          "sensitive": false,
+          "complexity": "high",
+          "needs_world_knowledge": false
+        }
       },
-      "expected": { "route": "local", "badge": "Offline fallback", "rule_id": "offline_fallback" }
+      "expected": {
+        "route": "local",
+        "badge": "Offline fallback",
+        "rule_id": "offline_fallback"
+      }
     },
     {
       "id": "v08_offline_world_knowledge",
@@ -78,9 +134,17 @@
       "input": {
         "online": false,
         "keepOnDevice": false,
-        "classifier": { "sensitive": false, "complexity": "low", "needs_world_knowledge": true }
+        "classifier": {
+          "sensitive": false,
+          "complexity": "low",
+          "needs_world_knowledge": true
+        }
       },
-      "expected": { "route": "local", "badge": "Offline fallback", "rule_id": "offline_fallback" }
+      "expected": {
+        "route": "local",
+        "badge": "Offline fallback",
+        "rule_id": "offline_fallback"
+      }
     },
     {
       "id": "v09_offline_sensitive_low",
@@ -88,9 +152,17 @@
       "input": {
         "online": false,
         "keepOnDevice": false,
-        "classifier": { "sensitive": true, "complexity": "low", "needs_world_knowledge": false }
+        "classifier": {
+          "sensitive": true,
+          "complexity": "low",
+          "needs_world_knowledge": false
+        }
       },
-      "expected": { "route": "local", "badge": "Offline fallback", "rule_id": "offline_fallback" }
+      "expected": {
+        "route": "local",
+        "badge": "Offline fallback",
+        "rule_id": "offline_fallback"
+      }
     },
     {
       "id": "v10_offline_sensitive_high",
@@ -98,9 +170,17 @@
       "input": {
         "online": false,
         "keepOnDevice": false,
-        "classifier": { "sensitive": true, "complexity": "high", "needs_world_knowledge": false }
+        "classifier": {
+          "sensitive": true,
+          "complexity": "high",
+          "needs_world_knowledge": false
+        }
       },
-      "expected": { "route": "local", "badge": "Offline fallback", "rule_id": "offline_fallback" }
+      "expected": {
+        "route": "local",
+        "badge": "Offline fallback",
+        "rule_id": "offline_fallback"
+      }
     },
     {
       "id": "v11_offline_sensitive_high_world_knowledge",
@@ -108,9 +188,17 @@
       "input": {
         "online": false,
         "keepOnDevice": false,
-        "classifier": { "sensitive": true, "complexity": "high", "needs_world_knowledge": true }
+        "classifier": {
+          "sensitive": true,
+          "complexity": "high",
+          "needs_world_knowledge": true
+        }
       },
-      "expected": { "route": "local", "badge": "Offline fallback", "rule_id": "offline_fallback" }
+      "expected": {
+        "route": "local",
+        "badge": "Offline fallback",
+        "rule_id": "offline_fallback"
+      }
     },
     {
       "id": "v12_online_sensitive_low_no_wk",
@@ -118,9 +206,17 @@
       "input": {
         "online": true,
         "keepOnDevice": false,
-        "classifier": { "sensitive": true, "complexity": "low", "needs_world_knowledge": false }
+        "classifier": {
+          "sensitive": true,
+          "complexity": "low",
+          "needs_world_knowledge": false
+        }
       },
-      "expected": { "route": "local", "badge": "On device", "rule_id": "sensitive_low_local" }
+      "expected": {
+        "route": "local",
+        "badge": "On device",
+        "rule_id": "sensitive_low_local"
+      }
     },
     {
       "id": "v13_online_sensitive_low_with_wk",
@@ -128,9 +224,17 @@
       "input": {
         "online": true,
         "keepOnDevice": false,
-        "classifier": { "sensitive": true, "complexity": "low", "needs_world_knowledge": true }
+        "classifier": {
+          "sensitive": true,
+          "complexity": "low",
+          "needs_world_knowledge": true
+        }
       },
-      "expected": { "route": "local", "badge": "On device", "rule_id": "sensitive_low_local" }
+      "expected": {
+        "route": "local",
+        "badge": "On device",
+        "rule_id": "sensitive_low_local"
+      }
     },
     {
       "id": "v14_online_sensitive_high_no_wk",
@@ -138,9 +242,17 @@
       "input": {
         "online": true,
         "keepOnDevice": false,
-        "classifier": { "sensitive": true, "complexity": "high", "needs_world_knowledge": false }
+        "classifier": {
+          "sensitive": true,
+          "complexity": "high",
+          "needs_world_knowledge": false
+        }
       },
-      "expected": { "route": "redact_then_cloud", "badge": "Redacted → Cloud", "rule_id": "sensitive_high_redact_cloud" }
+      "expected": {
+        "route": "redact_then_cloud",
+        "badge": "Redacted → Cloud",
+        "rule_id": "sensitive_high_redact_cloud"
+      }
     },
     {
       "id": "v15_online_sensitive_high_with_wk",
@@ -148,9 +260,17 @@
       "input": {
         "online": true,
         "keepOnDevice": false,
-        "classifier": { "sensitive": true, "complexity": "high", "needs_world_knowledge": true }
+        "classifier": {
+          "sensitive": true,
+          "complexity": "high",
+          "needs_world_knowledge": true
+        }
       },
-      "expected": { "route": "redact_then_cloud", "badge": "Redacted → Cloud", "rule_id": "sensitive_high_redact_cloud" }
+      "expected": {
+        "route": "redact_then_cloud",
+        "badge": "Redacted → Cloud",
+        "rule_id": "sensitive_high_redact_cloud"
+      }
     },
     {
       "id": "v16_online_non_sensitive_low_no_wk",
@@ -158,9 +278,17 @@
       "input": {
         "online": true,
         "keepOnDevice": false,
-        "classifier": { "sensitive": false, "complexity": "low", "needs_world_knowledge": false }
+        "classifier": {
+          "sensitive": false,
+          "complexity": "low",
+          "needs_world_knowledge": false
+        }
       },
-      "expected": { "route": "hybrid", "badge": "On device", "rule_id": "low_complexity_hybrid" }
+      "expected": {
+        "route": "hybrid",
+        "badge": "On device",
+        "rule_id": "low_complexity_hybrid"
+      }
     },
     {
       "id": "v17_online_non_sensitive_low_with_wk",
@@ -168,9 +296,17 @@
       "input": {
         "online": true,
         "keepOnDevice": false,
-        "classifier": { "sensitive": false, "complexity": "low", "needs_world_knowledge": true }
+        "classifier": {
+          "sensitive": false,
+          "complexity": "low",
+          "needs_world_knowledge": true
+        }
       },
-      "expected": { "route": "cloud", "badge": "Cloud", "rule_id": "default_cloud" }
+      "expected": {
+        "route": "cloud",
+        "badge": "Cloud",
+        "rule_id": "default_cloud"
+      }
     },
     {
       "id": "v18_online_non_sensitive_high_no_wk",
@@ -178,9 +314,17 @@
       "input": {
         "online": true,
         "keepOnDevice": false,
-        "classifier": { "sensitive": false, "complexity": "high", "needs_world_knowledge": false }
+        "classifier": {
+          "sensitive": false,
+          "complexity": "high",
+          "needs_world_knowledge": false
+        }
       },
-      "expected": { "route": "cloud", "badge": "Cloud", "rule_id": "default_cloud" }
+      "expected": {
+        "route": "cloud",
+        "badge": "Cloud",
+        "rule_id": "default_cloud"
+      }
     },
     {
       "id": "v19_online_non_sensitive_high_with_wk",
@@ -188,9 +332,17 @@
       "input": {
         "online": true,
         "keepOnDevice": false,
-        "classifier": { "sensitive": false, "complexity": "high", "needs_world_knowledge": true }
+        "classifier": {
+          "sensitive": false,
+          "complexity": "high",
+          "needs_world_knowledge": true
+        }
       },
-      "expected": { "route": "cloud", "badge": "Cloud", "rule_id": "default_cloud" }
+      "expected": {
+        "route": "cloud",
+        "badge": "Cloud",
+        "rule_id": "default_cloud"
+      }
     },
     {
       "id": "v20_keep_on_device_low_wk_online",
@@ -198,9 +350,17 @@
       "input": {
         "online": true,
         "keepOnDevice": true,
-        "classifier": { "sensitive": false, "complexity": "low", "needs_world_knowledge": true }
+        "classifier": {
+          "sensitive": false,
+          "complexity": "low",
+          "needs_world_knowledge": true
+        }
       },
-      "expected": { "route": "local", "badge": "On device", "rule_id": "user_keep_on_device" }
+      "expected": {
+        "route": "local",
+        "badge": "On device",
+        "rule_id": "user_keep_on_device"
+      }
     },
     {
       "id": "v21_offline_non_sensitive_high_with_wk",
@@ -208,9 +368,17 @@
       "input": {
         "online": false,
         "keepOnDevice": false,
-        "classifier": { "sensitive": false, "complexity": "high", "needs_world_knowledge": true }
+        "classifier": {
+          "sensitive": false,
+          "complexity": "high",
+          "needs_world_knowledge": true
+        }
       },
-      "expected": { "route": "local", "badge": "Offline fallback", "rule_id": "offline_fallback" }
+      "expected": {
+        "route": "local",
+        "badge": "Offline fallback",
+        "rule_id": "offline_fallback"
+      }
     },
     {
       "id": "v22_keep_on_device_sensitive_low_online",
@@ -218,9 +386,93 @@
       "input": {
         "online": true,
         "keepOnDevice": true,
-        "classifier": { "sensitive": true, "complexity": "low", "needs_world_knowledge": false }
+        "classifier": {
+          "sensitive": true,
+          "complexity": "low",
+          "needs_world_knowledge": false
+        }
       },
-      "expected": { "route": "local", "badge": "On device", "rule_id": "user_keep_on_device" }
+      "expected": {
+        "route": "local",
+        "badge": "On device",
+        "rule_id": "user_keep_on_device"
+      }
+    },
+    {
+      "id": "v_unavail_sensitive_low",
+      "description": "No on-device model: private simple prompt redacts then cloud",
+      "input": {
+        "online": true,
+        "keepOnDevice": false,
+        "onDeviceAvailable": false,
+        "classifier": {
+          "sensitive": true,
+          "complexity": "low",
+          "needs_world_knowledge": false
+        }
+      },
+      "expected": {
+        "route": "redact_then_cloud",
+        "badge": "Redacted → Cloud",
+        "rule_id": "ondevice_unavailable_sensitive"
+      }
+    },
+    {
+      "id": "v_unavail_simple",
+      "description": "No on-device model: simple prompt goes to cloud",
+      "input": {
+        "online": true,
+        "keepOnDevice": false,
+        "onDeviceAvailable": false,
+        "classifier": {
+          "sensitive": false,
+          "complexity": "low",
+          "needs_world_knowledge": false
+        }
+      },
+      "expected": {
+        "route": "cloud",
+        "badge": "Cloud",
+        "rule_id": "ondevice_unavailable_cloud"
+      }
+    },
+    {
+      "id": "v_unavail_keep_on_device",
+      "description": "Keep on device still wins even without a model",
+      "input": {
+        "online": true,
+        "keepOnDevice": true,
+        "onDeviceAvailable": false,
+        "classifier": {
+          "sensitive": false,
+          "complexity": "low",
+          "needs_world_knowledge": false
+        }
+      },
+      "expected": {
+        "route": "local",
+        "badge": "On device",
+        "rule_id": "user_keep_on_device"
+      }
+    },
+    {
+      "id": "v_available_sensitive_low",
+      "description": "Model available: private simple prompt stays local",
+      "input": {
+        "online": true,
+        "keepOnDevice": false,
+        "onDeviceAvailable": true,
+        "classifier": {
+          "sensitive": true,
+          "complexity": "low",
+          "needs_world_knowledge": false
+        }
+      },
+      "expected": {
+        "route": "local",
+        "badge": "On device",
+        "rule_id": "sensitive_low_local"
+      }
     }
   ]
 }

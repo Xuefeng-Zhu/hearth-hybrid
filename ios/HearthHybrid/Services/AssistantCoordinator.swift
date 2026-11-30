@@ -67,8 +67,13 @@ struct AssistantCoordinator: Sendable {
         let clock = ContinuousClock()
         let startedAt = clock.now
 
+        let onDeviceAvailable = await ai.checkOnDeviceAvailability().isAvailable
+
         // 1. Classify strictly on-device, falling back to deterministic local regex (never cloud).
-        let (rawClassifier, usedFallbackClassifier) = await classify(prompt: prompt)
+        let (rawClassifier, usedFallbackClassifier) = await classify(
+            prompt: prompt,
+            onDeviceAvailable: onDeviceAvailable
+        )
         let hasPreRedacted = HearthHelpers.containsPreRedactedPlaceholder(prompt)
         let classifier: ClassifierResult
         if forceSensitive || hasPreRedacted || !initialRedactionMapping.isEmpty {
@@ -86,6 +91,7 @@ struct AssistantCoordinator: Sendable {
             RoutingRequest(
                 online: online,
                 keepOnDevice: keepOnDevice,
+                onDeviceAvailable: onDeviceAvailable,
                 classifier: classifier
             )
         )
@@ -281,8 +287,8 @@ struct AssistantCoordinator: Sendable {
         return try? await spriteClient.toolsStatus(refresh: false)
     }
 
-    private func classify(prompt: String) async -> (ClassifierResult, Bool) {
-        if ai.isConfigured {
+    private func classify(prompt: String, onDeviceAvailable: Bool = true) async -> (ClassifierResult, Bool) {
+        if onDeviceAvailable, ai.isConfigured {
             do {
                 let output = try await ai.generate(role: .classifier, prompt: prompt)
                 if let parsed = FallbackClassifier.parseClassifierJSON(output.text) {

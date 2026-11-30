@@ -3,6 +3,7 @@ package com.frankzhu.hearthhybrid.assistant
 import android.os.SystemClock
 import com.frankzhu.hearthhybrid.ai.AiRole
 import com.frankzhu.hearthhybrid.ai.HybridAiClient
+import com.frankzhu.hearthhybrid.ai.OnDeviceStatus
 import com.frankzhu.hearthhybrid.core.ActualSide
 import com.frankzhu.hearthhybrid.core.ClassifierResult
 import com.frankzhu.hearthhybrid.core.FallbackClassifier
@@ -78,8 +79,18 @@ class AssistantOrchestrator(
     ): AssistantResult {
         val startedAt = SystemClock.elapsedRealtime()
 
+        val onDeviceStatus = try {
+            aiClient.checkOnDeviceStatus()
+        } catch (_: Throwable) {
+            OnDeviceStatus.UNKNOWN
+        }
+        val onDeviceAvailable = when (onDeviceStatus) {
+            OnDeviceStatus.AVAILABLE, OnDeviceStatus.UNKNOWN -> true
+            OnDeviceStatus.DOWNLOADABLE, OnDeviceStatus.DOWNLOADING, OnDeviceStatus.UNAVAILABLE -> false
+        }
+
         // 1. Classify strictly on-device (or local regex fallback; never cloud)
-        val (rawClassifier, usedFallbackClassifier) = classifyPrompt(prompt)
+        val (rawClassifier, usedFallbackClassifier) = classifyPrompt(prompt, onDeviceAvailable)
         val hasPreRedactedTokens = PRE_REDACTED_REGEX.containsMatchIn(prompt)
         val classifier = if (forceSensitive || hasPreRedactedTokens || initialRedactionMapping.isNotEmpty()) {
             rawClassifier.copy(sensitive = true)
@@ -92,6 +103,7 @@ class AssistantOrchestrator(
             RouteRequest(
                 online = online,
                 keepOnDevice = keepOnDevice,
+                onDeviceAvailable = onDeviceAvailable,
                 classifier = classifier,
             )
         )
@@ -270,15 +282,20 @@ class AssistantOrchestrator(
         }
     }
 
-    private suspend fun classifyPrompt(prompt: String): Pair<ClassifierResult, Boolean> {
-        try {
-            val res = aiClient.generate(AiRole.CLASSIFIER, prompt)
-            val parsed = FallbackClassifier.parseClassifierJson(res.text)
-            if (parsed != null) {
-                return parsed to false
+    private suspend fun classifyPrompt(
+        prompt: String,
+        onDeviceAvailable: Boolean = true,
+    ): Pair<ClassifierResult, Boolean> {
+        if (onDeviceAvailable) {
+            try {
+                val res = aiClient.generate(AiRole.CLASSIFIER, prompt)
+                val parsed = FallbackClassifier.parseClassifierJson(res.text)
+                if (parsed != null) {
+                    return parsed to false
+                }
+            } catch (_: Throwable) {
+                // On-device classifier unavailable; fall back to local keyword/regex classifier.
             }
-        } catch (_: Throwable) {
-            // On-device classifier unavailable; fall back to local keyword/regex classifier.
         }
         return FallbackClassifier.classify(prompt) to true
     }
