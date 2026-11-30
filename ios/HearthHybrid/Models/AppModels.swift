@@ -21,22 +21,66 @@ struct EmailDraftUIState: Sendable, Equatable {
     var isError: Bool = false
 }
 
+enum ApprovalCardStage: String, Sendable, Equatable {
+    case pending
+    case approving
+    case approved
+    case undone
+    case failed
+    case declined
+}
+
+struct ApprovalCardUIState: Sendable, Equatable {
+    var stage: ApprovalCardStage = .pending
+    var statusMessage: String? = nil
+    var isError: Bool = false
+    var undoCheckpointID: String? = nil
+}
+
+/// Drawer / Chat item representing "Main" or a side chat thread.
+struct ChatThreadItem: Identifiable, Sendable, Equatable {
+    let id: String
+    var title: String
+    var summary: String
+    var pinned: Bool
+    var isMain: Bool
+    var isVirtual: Bool
+    var updatedAt: String
+
+    static let virtualMainID = "main"
+
+    static var virtualMain: ChatThreadItem {
+        ChatThreadItem(
+            id: virtualMainID,
+            title: "Main",
+            summary: "",
+            pinned: true,
+            isMain: true,
+            isVirtual: true,
+            updatedAt: ""
+        )
+    }
+}
+
 struct UndoToastBanner: Identifiable, Sendable, Equatable {
     let id: UUID
     let message: String
     let undoCheckpointID: String?
     let relatedMessageID: UUID?
+    let relatedApprovalID: UUID?
 
     init(
         id: UUID = UUID(),
         message: String,
         undoCheckpointID: String? = nil,
-        relatedMessageID: UUID? = nil
+        relatedMessageID: UUID? = nil,
+        relatedApprovalID: UUID? = nil
     ) {
         self.id = id
         self.message = message
         self.undoCheckpointID = undoCheckpointID
         self.relatedMessageID = relatedMessageID
+        self.relatedApprovalID = relatedApprovalID
     }
 }
 
@@ -84,7 +128,11 @@ struct ChatMessage: Identifiable, Sendable, Equatable {
     let whyDetails: WhyDetails?
     let webSearches: [WebSearchResponse]
     let emailDrafts: [EmailDraft]
+    let reminderProposals: [ReminderApprovalProposal]
+    let memoryProposals: [MemoryApprovalProposal]
     let canSaveAsArtifact: Bool
+    let createdAt: Date?
+    let isWelcomePlaceholder: Bool
 
     init(
         id: UUID = UUID(),
@@ -95,7 +143,11 @@ struct ChatMessage: Identifiable, Sendable, Equatable {
         whyDetails: WhyDetails? = nil,
         webSearches: [WebSearchResponse] = [],
         emailDrafts: [EmailDraft] = [],
-        canSaveAsArtifact: Bool = false
+        reminderProposals: [ReminderApprovalProposal] = [],
+        memoryProposals: [MemoryApprovalProposal] = [],
+        canSaveAsArtifact: Bool = false,
+        createdAt: Date? = nil,
+        isWelcomePlaceholder: Bool = false
     ) {
         self.id = id
         self.sender = sender
@@ -105,7 +157,11 @@ struct ChatMessage: Identifiable, Sendable, Equatable {
         self.whyDetails = whyDetails
         self.webSearches = webSearches
         self.emailDrafts = emailDrafts
+        self.reminderProposals = reminderProposals
+        self.memoryProposals = memoryProposals
         self.canSaveAsArtifact = canSaveAsArtifact
+        self.createdAt = createdAt
+        self.isWelcomePlaceholder = isWelcomePlaceholder
     }
 }
 
@@ -115,8 +171,25 @@ struct HouseholdNote: Identifiable, Sendable, Equatable {
     let key: String
     let value: String
     let tags: [String]
+    let kind: String
     let isPrivate: Bool
     let updatedAt: String
+
+    init(
+        key: String,
+        value: String,
+        tags: [String],
+        kind: String = "note",
+        isPrivate: Bool,
+        updatedAt: String
+    ) {
+        self.key = key
+        self.value = value
+        self.tags = tags
+        self.kind = kind
+        self.isPrivate = isPrivate
+        self.updatedAt = updatedAt
+    }
 }
 
 /// Session-local fallback telemetry when the Sprite backend is offline/unreachable.

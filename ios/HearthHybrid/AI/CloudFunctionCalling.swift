@@ -8,6 +8,8 @@ struct CloudToolTurnResult: Sendable, Equatable {
     let ranOn: ExecutionSide
     let webSearches: [WebSearchResponse]
     let emailDrafts: [EmailDraft]
+    let reminderProposals: [ReminderApprovalProposal]
+    let memoryProposals: [MemoryApprovalProposal]
     let toolRounds: Int
     let extraTextChars: Int
 
@@ -16,6 +18,8 @@ struct CloudToolTurnResult: Sendable, Equatable {
         ranOn: ExecutionSide,
         webSearches: [WebSearchResponse] = [],
         emailDrafts: [EmailDraft] = [],
+        reminderProposals: [ReminderApprovalProposal] = [],
+        memoryProposals: [MemoryApprovalProposal] = [],
         toolRounds: Int = 0,
         extraTextChars: Int = 0
     ) {
@@ -23,6 +27,8 @@ struct CloudToolTurnResult: Sendable, Equatable {
         self.ranOn = ranOn
         self.webSearches = webSearches
         self.emailDrafts = emailDrafts
+        self.reminderProposals = reminderProposals
+        self.memoryProposals = memoryProposals
         self.toolRounds = toolRounds
         self.extraTextChars = extraTextChars
     }
@@ -34,8 +40,8 @@ struct CloudToolTurnResult: Sendable, Equatable {
 /// - Never used for `.classifier`, `.local` (`ONLY_ON_DEVICE`), `.hybrid` (`PREFER_ON_DEVICE`),
 ///   `keepOnDevice`, or `offline` turns.
 /// - `web_search(query)` executes via `SpriteClient.webSearch` and returns sanitized `https://` results.
-/// - `draft_email(to, subject, body)` NEVER sends email; it returns `awaiting_user_confirmation`
-///   and surfaces an `EmailDraft` card in the UI for explicit user confirmation.
+/// - `draft_email`, `create_reminder`, and `save_memory` NEVER execute automatically; they return
+///   `awaiting_user_confirmation` and surface confirmation/approval cards in the UI.
 enum CloudFunctionCalling {
     static let maxToolRounds = 3
 
@@ -61,6 +67,30 @@ enum CloudFunctionCalling {
         )
     }
 
+    private static var createReminderDeclaration: FunctionDeclaration {
+        FunctionDeclaration(
+            name: "create_reminder",
+            description: "Propose a household reminder for the user to review and approve in the app before scheduling. Never creates immediately.",
+            parameters: [
+                "title": .string(description: "Short reminder title."),
+                "due_at": .string(description: "ISO-8601 timestamp when the reminder is due (e.g. 2026-12-01T17:00:00Z)."),
+                "repeat": .string(description: "Repeat schedule: none, daily, weekdays, weekly, or monthly (use 'none' if not repeating)."),
+            ]
+        )
+    }
+
+    private static var saveMemoryDeclaration: FunctionDeclaration {
+        FunctionDeclaration(
+            name: "save_memory",
+            description: "Propose saving a household memory note for the user to review and approve in the app before saving. Never saves immediately.",
+            parameters: [
+                "key": .string(description: "Short key for the memory note (e.g. dentist, wifi_guest)."),
+                "value": .string(description: "Fact or note content to remember."),
+                "kind": .string(description: "Memory note kind: note, profile, person, place, topic, or daily."),
+            ]
+        )
+    }
+
     static func isEmailEnabled(defaults: UserDefaults = .standard) -> Bool {
         if defaults.object(forKey: HearthSettingsKeys.showEmail) == nil {
             return true
@@ -72,15 +102,17 @@ enum CloudFunctionCalling {
         for toolsStatus: ToolsStatus?,
         showEmail: Bool = isEmailEnabled()
     ) -> [Tool] {
-        guard let toolsStatus else { return [] }
         var declarations: [FunctionDeclaration] = []
-        if toolsStatus.webSearchAvailable {
-            declarations.append(webSearchDeclaration)
+        if let toolsStatus {
+            if toolsStatus.webSearchAvailable {
+                declarations.append(webSearchDeclaration)
+            }
+            if showEmail && toolsStatus.sendEmailAvailable {
+                declarations.append(draftEmailDeclaration)
+            }
         }
-        if showEmail && toolsStatus.sendEmailAvailable {
-            declarations.append(draftEmailDeclaration)
-        }
-        guard !declarations.isEmpty else { return [] }
+        declarations.append(createReminderDeclaration)
+        declarations.append(saveMemoryDeclaration)
         return [.functionDeclarations(declarations)]
     }
 
@@ -108,6 +140,8 @@ enum CloudFunctionCalling {
         var extraChars = 0
         var webSearches: [WebSearchResponse] = []
         var emailDrafts: [EmailDraft] = []
+        var reminderProposals: [ReminderApprovalProposal] = []
+        var memoryProposals: [MemoryApprovalProposal] = []
 
         while rounds < maxRounds {
             let calls = response.functionCalls
@@ -124,6 +158,12 @@ enum CloudFunctionCalling {
                 }
                 if let draft = dispatched.emailDraft {
                     emailDrafts.append(draft)
+                }
+                if let reminderProposal = dispatched.reminderProposal {
+                    reminderProposals.append(reminderProposal)
+                }
+                if let memoryProposal = dispatched.memoryProposal {
+                    memoryProposals.append(memoryProposal)
                 }
                 extraChars += estimateJSONObjectLength(dispatched.responseJSON)
                 responseParts.append(
@@ -142,6 +182,8 @@ enum CloudFunctionCalling {
         var finalText = (response.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if finalText.isEmpty && !emailDrafts.isEmpty {
             finalText = "I prepared an email draft below. Review the details and tap Send to deliver it."
+        } else if finalText.isEmpty && (!reminderProposals.isEmpty || !memoryProposals.isEmpty) {
+            finalText = "I prepared a proposal below. Review the details and tap Approve to apply it."
         } else if finalText.isEmpty && !webSearches.isEmpty {
             finalText = "Here are the web search results I found."
         }
@@ -154,6 +196,8 @@ enum CloudFunctionCalling {
             ranOn: .cloud,
             webSearches: webSearches,
             emailDrafts: emailDrafts,
+            reminderProposals: reminderProposals,
+            memoryProposals: memoryProposals,
             toolRounds: rounds,
             extraTextChars: extraChars
         )
@@ -166,6 +210,8 @@ enum CloudFunctionCalling {
         let responseJSON: JSONObject
         var webSearch: WebSearchResponse? = nil
         var emailDraft: EmailDraft? = nil
+        var reminderProposal: ReminderApprovalProposal? = nil
+        var memoryProposal: MemoryApprovalProposal? = nil
     }
 
     private static func dispatchCall(
@@ -237,6 +283,68 @@ enum CloudFunctionCalling {
                 name: "draft_email",
                 responseJSON: ["status": .string("awaiting_user_confirmation")],
                 emailDraft: EmailDraft(to: to, subject: subject, body: body)
+            )
+
+        case "create_reminder":
+            let title = stringArg("title", in: call.args)
+            let dueAt = stringArg("due_at", in: call.args)
+            let repeatRule = stringArg("repeat", in: call.args)
+
+            guard let validated = HearthHelpers.validateCreateReminderArgs(
+                title: title,
+                dueAt: dueAt,
+                repeatRule: repeatRule
+            ) else {
+                return DispatchedCall(
+                    name: "create_reminder",
+                    responseJSON: [
+                        "error": .string(
+                            "Invalid create_reminder arguments: non-empty title and ISO-8601 due_at are required, and repeat must be none, daily, weekdays, weekly, or monthly."
+                        ),
+                    ]
+                )
+            }
+
+            // NEVER execute automatically: surface approval card in UI.
+            return DispatchedCall(
+                name: "create_reminder",
+                responseJSON: ["status": .string("awaiting_user_confirmation")],
+                reminderProposal: ReminderApprovalProposal(
+                    title: validated.title,
+                    dueAt: validated.dueAtISO,
+                    repeatRule: validated.repeatRule
+                )
+            )
+
+        case "save_memory":
+            let key = stringArg("key", in: call.args)
+            let value = stringArg("value", in: call.args)
+            let kind = stringArg("kind", in: call.args)
+
+            guard let validated = HearthHelpers.validateSaveMemoryArgs(
+                key: key,
+                value: value,
+                kind: kind
+            ) else {
+                return DispatchedCall(
+                    name: "save_memory",
+                    responseJSON: [
+                        "error": .string(
+                            "Invalid save_memory arguments: non-empty key and value are required, and kind must be note, profile, person, place, topic, or daily."
+                        ),
+                    ]
+                )
+            }
+
+            // NEVER execute automatically: surface approval card in UI.
+            return DispatchedCall(
+                name: "save_memory",
+                responseJSON: ["status": .string("awaiting_user_confirmation")],
+                memoryProposal: MemoryApprovalProposal(
+                    key: validated.key,
+                    value: validated.value,
+                    kind: validated.kind.rawValue
+                )
             )
 
         default:

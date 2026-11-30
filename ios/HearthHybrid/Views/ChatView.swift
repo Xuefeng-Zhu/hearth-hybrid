@@ -9,11 +9,10 @@ private enum FeedbackVote: String, Sendable, Equatable {
 }
 
 /// Hearth Chat screen matching `ChatScreen.kt`, `h2.png`, and `mobile-stop.png`:
-/// top status bar, "Main" thread header with Ember mascot + "Listening"/"Thinking" + search button,
+/// top status bar, active thread header with Ember mascot + "Listening"/"Thinking" + search button,
 /// plum right-aligned user bubbles, mascot-paired paper assistant bubbles, `web_search` citation chips + links,
-/// `EmailDraftCard` confirmation cards, subtle route/Why?/latency row, reply actions toolbar
-/// (copy, retry, thumbs up/down, conditional Save + Undo toast, timestamp), horizontal Keep-on-device + suggestion chips,
-/// and Hearth composer card (disabled paperclip, vertical TextField, disabled mic, plum arrow.up send).
+/// `EmailDraftCard` and `ReminderApprovalCard` / `MemoryApprovalCard` confirmation cards,
+/// subtle route/Why?/latency row, reply actions toolbar, suggestion chips, and Hearth composer card.
 struct ChatView: View {
     @Bindable var viewModel: HearthViewModel
     var onOpenArtifacts: (() -> Void)? = nil
@@ -26,16 +25,8 @@ struct ChatView: View {
     @State private var votesByMessage: [UUID: FeedbackVote] = [:]
     @State private var copiedMessageID: UUID?
 
-    /// Filter out the ViewModel's seeded placeholder greeting so the Hearth empty welcome state
-    /// displays cleanly until a real user turn or assistant reply exists (matching `ChatScreen.kt`).
     private var conversationMessages: [ChatMessage] {
-        viewModel.messages.filter {
-            $0.sender == .user
-                || $0.whyDetails != nil
-                || $0.sender == .error
-                || !$0.webSearches.isEmpty
-                || !$0.emailDrafts.isEmpty
-        }
+        viewModel.messages.filter { !$0.isWelcomePlaceholder }
     }
 
     private var visibleMessages: [ChatMessage] {
@@ -100,6 +91,15 @@ struct ChatView: View {
             .onChange(of: viewModel.messages) { _, updated in
                 recordMissingTimestamps(in: updated)
             }
+            .task(id: searchQuery) {
+                let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard showSearch, !q.isEmpty else {
+                    viewModel.threadSearchResults = []
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(250))
+                await viewModel.searchAllThreads(query: q)
+            }
             .sheet(item: $viewModel.selectedWhy) { details in
                 WhySheetView(details: details)
                     .presentationDetents([.medium, .large])
@@ -107,7 +107,7 @@ struct ChatView: View {
         }
     }
 
-    // MARK: - Thread Header ("Main" + "Listening"/"Thinking" + Search Button)
+    // MARK: - Thread Header (Active Thread Title + "Listening"/"Thinking" + Search Button)
 
     private var threadHeader: some View {
         VStack(spacing: 0) {
@@ -116,15 +116,16 @@ struct ChatView: View {
                     .frame(width: 40, height: 40)
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Main")
+                    Text(viewModel.currentThreadTitle)
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(EmberTheme.text)
+                        .lineLimit(1)
                     Text(viewModel.isSending ? "Thinking" : "Listening")
                         .font(.caption)
                         .foregroundStyle(EmberTheme.avatarCaption)
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Main · \(viewModel.isSending ? "Thinking" : "Listening")")
+                .accessibilityLabel("\(viewModel.currentThreadTitle) · \(viewModel.isSending ? "Thinking" : "Listening")")
 
                 Spacer(minLength: 8)
 
@@ -133,6 +134,7 @@ struct ChatView: View {
                         showSearch.toggle()
                         if !showSearch {
                             searchQuery = ""
+                            viewModel.threadSearchResults = []
                         }
                     }
                 } label: {
@@ -159,47 +161,83 @@ struct ChatView: View {
             .padding(.vertical, 8)
 
             if showSearch {
-                HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 14))
-                            .foregroundStyle(EmberTheme.muted)
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 14))
+                                .foregroundStyle(EmberTheme.muted)
 
-                        TextField("Find in Main…", text: $searchQuery)
-                            .font(.subheadline)
-                            .foregroundStyle(EmberTheme.text)
-                            .tint(EmberTheme.accent)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(EmberTheme.fieldSurface, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(EmberTheme.fieldEdge, lineWidth: 1)
-                    )
-
-                    if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text("\(visibleMessages.count)")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(EmberTheme.muted)
-                    }
-
-                    Button {
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            showSearch = false
-                            searchQuery = ""
+                            TextField("Search messages…", text: $searchQuery)
+                                .font(.subheadline)
+                                .foregroundStyle(EmberTheme.text)
+                                .tint(EmberTheme.accent)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
                         }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(EmberTheme.muted)
-                            .frame(width: 34, height: 34)
-                            .contentShape(Rectangle())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(EmberTheme.fieldSurface, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(EmberTheme.fieldEdge, lineWidth: 1)
+                        )
+
+                        if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("\(visibleMessages.count)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(EmberTheme.muted)
+                        }
+
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                showSearch = false
+                                searchQuery = ""
+                                viewModel.threadSearchResults = []
+                            }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(EmberTheme.muted)
+                                .frame(width: 34, height: 34)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Close search")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Close search")
+
+                    let crossThreadMatches = viewModel.threadSearchResults.filter {
+                        $0.threadID != viewModel.activeThreadID
+                    }
+                    if !crossThreadMatches.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(crossThreadMatches.prefix(5)) { match in
+                                    Button {
+                                        showSearch = false
+                                        searchQuery = ""
+                                        viewModel.threadSearchResults = []
+                                        Task { await viewModel.openThreadSearchResult(match) }
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "bubble.left")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(EmberTheme.accent)
+                                            Text("\(match.threadTitle): \(match.snippet)")
+                                                .font(.caption)
+                                                .foregroundStyle(EmberTheme.text)
+                                                .lineLimit(1)
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 5)
+                                        .frame(maxWidth: 240)
+                                        .background(EmberTheme.accentLight, in: RoundedRectangle(cornerRadius: 7))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
@@ -333,7 +371,7 @@ struct ChatView: View {
         let precedingPrompt = precedingUserPrompt(for: message)
         let isCopied = copiedMessageID == message.id
         let vote = votesByMessage[message.id]
-        let timestampLabel = formatTimestamp(messageTimestamps[message.id] ?? Date())
+        let timestampLabel = formatTimestamp(message.createdAt ?? messageTimestamps[message.id] ?? Date())
         let maySave = canSaveMessage(message)
 
         HStack(alignment: .top, spacing: 8) {
@@ -389,6 +427,52 @@ struct ChatView: View {
                             },
                             onCancel: {
                                 viewModel.cancelEmailDraft(draftID: draft.id)
+                            }
+                        )
+                    }
+                }
+
+                // Reminder approval cards — NEVER executed automatically
+                if !isError, !message.reminderProposals.isEmpty {
+                    ForEach(message.reminderProposals) { proposal in
+                        ReminderApprovalCard(
+                            proposal: proposal,
+                            state: viewModel.approvalStates[proposal.id] ?? ApprovalCardUIState(),
+                            onApprove: {
+                                Task {
+                                    await viewModel.approveReminderProposal(proposal)
+                                }
+                            },
+                            onDecline: {
+                                viewModel.declineApproval(id: proposal.id)
+                            },
+                            onUndo: {
+                                Task {
+                                    await viewModel.undoApproval(id: proposal.id)
+                                }
+                            }
+                        )
+                    }
+                }
+
+                // Memory approval cards — NEVER executed automatically
+                if !isError, !message.memoryProposals.isEmpty {
+                    ForEach(message.memoryProposals) { proposal in
+                        MemoryApprovalCard(
+                            proposal: proposal,
+                            state: viewModel.approvalStates[proposal.id] ?? ApprovalCardUIState(),
+                            onApprove: {
+                                Task {
+                                    await viewModel.approveMemoryProposal(proposal)
+                                }
+                            },
+                            onDecline: {
+                                viewModel.declineApproval(id: proposal.id)
+                            },
+                            onUndo: {
+                                Task {
+                                    await viewModel.undoApproval(id: proposal.id)
+                                }
                             }
                         )
                     }
@@ -875,7 +959,6 @@ struct ChatView: View {
 
     private var composerCard: some View {
         HStack(alignment: .bottom, spacing: 6) {
-            // Disabled paperclip attachment button
             Button {} label: {
                 Image(systemName: "paperclip")
                     .font(.system(size: 17, weight: .medium))
@@ -886,7 +969,6 @@ struct ChatView: View {
             .disabled(true)
             .accessibilityLabel("Attach files")
 
-            // Vertical multiline TextField
             TextField(
                 viewModel.keepOnDevice ? "Message Hearth (on device)…" : "Message Hearth…",
                 text: $viewModel.draftPrompt,
@@ -900,7 +982,6 @@ struct ChatView: View {
             .padding(.horizontal, 4)
             .padding(.vertical, 8)
 
-            // Disabled microphone button
             Button {} label: {
                 Image(systemName: "mic")
                     .font(.system(size: 16, weight: .medium))
@@ -916,7 +997,6 @@ struct ChatView: View {
             .disabled(true)
             .accessibilityLabel("Voice input")
 
-            // Plum arrow.up send button
             Button {
                 Task { await viewModel.sendPrompt() }
             } label: {
@@ -963,7 +1043,7 @@ struct ChatView: View {
     private func recordMissingTimestamps(in messages: [ChatMessage]) {
         let now = Date()
         for message in messages where messageTimestamps[message.id] == nil {
-            messageTimestamps[message.id] = now
+            messageTimestamps[message.id] = message.createdAt ?? now
         }
     }
 
@@ -972,6 +1052,277 @@ struct ChatView: View {
         formatter.locale = .autoupdatingCurrent
         formatter.dateFormat = "h:mm a"
         return formatter.string(from: date)
+    }
+}
+
+// MARK: - Approval Cards (`create_reminder`, `save_memory`)
+
+private func approvalStageBadge(_ stage: ApprovalCardStage) -> (text: String, bg: Color, fg: Color, border: Color) {
+    switch stage {
+    case .approved:
+        return ("Approved", EmberTheme.badgeDeviceBG, EmberTheme.badgeDeviceFG, EmberTheme.badgeDeviceBorder)
+    case .declined:
+        return ("Declined", EmberTheme.badgeOfflineBG, EmberTheme.badgeOfflineFG, EmberTheme.badgeOfflineBorder)
+    case .undone:
+        return ("Undone", EmberTheme.badgeOfflineBG, EmberTheme.badgeOfflineFG, EmberTheme.badgeOfflineBorder)
+    case .failed:
+        return ("Failed", EmberTheme.errorBG, EmberTheme.errorFG, EmberTheme.errorBorder)
+    case .approving:
+        return ("Saving…", EmberTheme.badgeCloudBG, EmberTheme.badgeCloudFG, EmberTheme.badgeCloudBorder)
+    case .pending:
+        return ("Needs approval", EmberTheme.badgeRedactedBG, EmberTheme.badgeRedactedFG, EmberTheme.badgeRedactedBorder)
+    }
+}
+
+struct ReminderApprovalCard: View {
+    let proposal: ReminderApprovalProposal
+    let state: ApprovalCardUIState
+    let onApprove: () -> Void
+    let onDecline: () -> Void
+    let onUndo: () -> Void
+
+    private var formattedDue: String {
+        if let date = HearthHelpers.parseFlexibleISODate(proposal.dueAt) {
+            return date.formatted(date: .abbreviated, time: .shortened)
+        }
+        return proposal.dueAt
+    }
+
+    var body: some View {
+        let badge = approvalStageBadge(state.stage)
+        let repeatLabel = HearthHelpers.formatRepeatLabel(proposal.repeatRule)
+        let showDecisionButtons = state.stage == .pending || state.stage == .failed
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(EmberTheme.accentLight)
+                        .frame(width: 28, height: 28)
+
+                    Image(systemName: "bell")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(EmberTheme.accent)
+                }
+
+                Text("Reminder proposal")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(EmberTheme.text)
+
+                Spacer(minLength: 6)
+
+                Text(badge.text)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(badge.fg)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(badge.bg, in: Capsule())
+                    .overlay(Capsule().stroke(badge.border, lineWidth: 1))
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(proposal.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(EmberTheme.text)
+
+                HStack(spacing: 8) {
+                    Text("Due: \(formattedDue)")
+                        .font(.caption)
+                        .foregroundStyle(EmberTheme.secondaryText)
+
+                    if !repeatLabel.isEmpty {
+                        Text("· \(repeatLabel)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(EmberTheme.accent)
+                    }
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(EmberTheme.panelMuted, in: RoundedRectangle(cornerRadius: 8))
+
+            if let statusMessage = state.statusMessage, !statusMessage.isEmpty {
+                HStack(spacing: 8) {
+                    Text(statusMessage)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(state.isError ? EmberTheme.errorFG : EmberTheme.secondaryText)
+
+                    Spacer(minLength: 4)
+
+                    if state.stage == .approved && state.undoCheckpointID != nil {
+                        Button("Undo", action: onUndo)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(EmberTheme.accent)
+                            .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if showDecisionButtons {
+                HStack(spacing: 10) {
+                    Spacer(minLength: 0)
+
+                    Button(action: onDecline) {
+                        Text("Decline")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(EmberTheme.muted)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(EmberTheme.panelMuted, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .stroke(EmberTheme.border, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: onApprove) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("Approve")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(EmberTheme.onSolid)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(EmberTheme.accentFill, in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(EmberTheme.paper, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(EmberTheme.border, lineWidth: 1)
+        )
+    }
+}
+
+struct MemoryApprovalCard: View {
+    let proposal: MemoryApprovalProposal
+    let state: ApprovalCardUIState
+    let onApprove: () -> Void
+    let onDecline: () -> Void
+    let onUndo: () -> Void
+
+    var body: some View {
+        let badge = approvalStageBadge(state.stage)
+        let kindObj = HearthHelpers.normalizeMemoryKind(proposal.kind)
+        let showDecisionButtons = state.stage == .pending || state.stage == .failed
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(EmberTheme.accentLight)
+                        .frame(width: 28, height: 28)
+
+                    Image(systemName: "book")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(EmberTheme.accent)
+                }
+
+                Text("Memory proposal")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(EmberTheme.text)
+
+                Spacer(minLength: 6)
+
+                Text(badge.text)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(badge.fg)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(badge.bg, in: Capsule())
+                    .overlay(Capsule().stroke(badge.border, lineWidth: 1))
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(proposal.key)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(EmberTheme.text)
+
+                    Spacer(minLength: 4)
+
+                    Text(kindObj.sectionTitle)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(EmberTheme.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(EmberTheme.accentLight, in: Capsule())
+                }
+
+                Text(proposal.value)
+                    .font(.subheadline)
+                    .foregroundStyle(EmberTheme.secondaryText)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(EmberTheme.panelMuted, in: RoundedRectangle(cornerRadius: 8))
+
+            if let statusMessage = state.statusMessage, !statusMessage.isEmpty {
+                HStack(spacing: 8) {
+                    Text(statusMessage)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(state.isError ? EmberTheme.errorFG : EmberTheme.secondaryText)
+
+                    Spacer(minLength: 4)
+
+                    if state.stage == .approved && state.undoCheckpointID != nil {
+                        Button("Undo", action: onUndo)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(EmberTheme.accent)
+                            .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            if showDecisionButtons {
+                HStack(spacing: 10) {
+                    Spacer(minLength: 0)
+
+                    Button(action: onDecline) {
+                        Text("Decline")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(EmberTheme.muted)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(EmberTheme.panelMuted, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .stroke(EmberTheme.border, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: onApprove) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("Approve")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(EmberTheme.onSolid)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(EmberTheme.accentFill, in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(EmberTheme.paper, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(EmberTheme.border, lineWidth: 1)
+        )
     }
 }
 

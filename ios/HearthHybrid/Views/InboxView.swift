@@ -1,31 +1,62 @@
 import Helpers
 import SwiftUI
 
-/// Household Inbox screen (AgentMail read-only) with list + detail views and locally-redacted "Ask about this",
-/// matching `InboxScreen.kt` and `web/src/main.js`.
+/// Household Inbox screen (AgentMail) with `.searchable` filtering, list + detail views,
+/// locally-redacted "Ask about this", and explicit-confirm Reply (`TextEditor` + `Send`),
+/// hidden when the Settings email toggle (`viewModel.showEmail`) is off.
 struct InboxView: View {
     @Bindable var viewModel: HearthViewModel
     let onAskAboutMessage: (InboxMessageSummary) -> Void
+
+    @State private var searchQuery: String = ""
+    @State private var replyDrafts: [String: String] = [:]
 
     private var selectedSummary: InboxMessageSummary? {
         guard let selectedID = viewModel.selectedInboxMessageID else { return nil }
         return viewModel.inboxMessages.first(where: { $0.id == selectedID })
     }
 
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                HearthTopBar(title: "Inbox", viewModel: viewModel)
+    private var filteredMessages: [InboxMessageSummary] {
+        HearthHelpers.filterItems(viewModel.inboxMessages, query: searchQuery) { message in
+            let cachedBody = viewModel.inboxDetails[message.id]?.text ?? ""
+            return [
+                message.from,
+                HearthHelpers.formatSenderName(message.from),
+                message.subject,
+                message.preview,
+                cachedBody,
+            ]
+        }
+    }
 
-                if let summary = selectedSummary {
-                    detailPane(summary: summary)
-                } else {
-                    listPane
+    var body: some View {
+        if viewModel.showEmail {
+            NavigationStack {
+                VStack(spacing: 0) {
+                    HearthTopBar(title: "Inbox", viewModel: viewModel)
+
+                    if let summary = selectedSummary {
+                        detailPane(summary: summary)
+                    } else {
+                        listPane
+                    }
+                }
+                .background(EmberTheme.canvas)
+                .navigationTitle("Inbox")
+                .searchable(text: $searchQuery, prompt: "Search inbox")
+                .toolbar(.hidden, for: .navigationBar)
+                .task {
+                    if viewModel.showEmail
+                        && viewModel.inboxMessages.isEmpty
+                        && !viewModel.inboxDisabled
+                        && viewModel.isOnline
+                    {
+                        await viewModel.refreshInbox()
+                    }
                 }
             }
-            .background(EmberTheme.canvas)
-            .navigationTitle("Inbox")
-            .toolbar(.hidden, for: .navigationBar)
+        } else {
+            EmptyView()
         }
     }
 
@@ -35,6 +66,10 @@ struct InboxView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 introSection
+
+                if !viewModel.inboxDisabled {
+                    searchFilterField
+                }
 
                 if viewModel.inboxDisabled {
                     statusCard(message: "Email is turned off on this server", showMascot: true)
@@ -72,9 +107,14 @@ struct InboxView: View {
                             : "Connect Sprite backend to check household mail.",
                         showMascot: true
                     )
+                } else if filteredMessages.isEmpty {
+                    statusCard(
+                        message: "No messages match \"\(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines))\".",
+                        showMascot: false
+                    )
                 } else {
                     LazyVStack(spacing: 12) {
-                        ForEach(viewModel.inboxMessages) { message in
+                        ForEach(filteredMessages) { message in
                             messageRowCard(message)
                         }
                     }
@@ -83,6 +123,7 @@ struct InboxView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 18)
         }
+        .scrollDismissesKeyboard(.interactively)
         .refreshable {
             await viewModel.refreshInbox()
         }
@@ -96,7 +137,7 @@ struct InboxView: View {
                         .font(.system(size: 28, weight: .medium, design: .serif))
                         .tracking(-0.6)
                         .foregroundStyle(EmberTheme.text)
-                    Text("Review household mail and ask Ember for redacted summaries.")
+                    Text("Review household mail, reply directly, or ask Ember for redacted summaries.")
                         .font(.subheadline)
                         .foregroundStyle(EmberTheme.secondaryText)
                 }
@@ -145,6 +186,40 @@ struct InboxView: View {
                 )
             }
         }
+    }
+
+    private var searchFilterField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(EmberTheme.muted)
+
+            TextField("Search inbox…", text: $searchQuery)
+                .font(.subheadline)
+                .foregroundStyle(EmberTheme.text)
+                .tint(EmberTheme.accent)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+
+            if !searchQuery.isEmpty {
+                Button {
+                    searchQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(EmberTheme.muted)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear inbox search")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(EmberTheme.fieldSurface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(EmberTheme.fieldBorder, lineWidth: 1)
+        )
     }
 
     @ViewBuilder
@@ -236,7 +311,7 @@ struct InboxView: View {
         )
     }
 
-    // MARK: - Detail Pane
+    // MARK: - Detail Pane & Explicit Reply Card
 
     @ViewBuilder
     private func detailPane(summary: InboxMessageSummary) -> some View {
@@ -373,9 +448,131 @@ struct InboxView: View {
                     RoundedRectangle(cornerRadius: 16)
                         .stroke(EmberTheme.border, lineWidth: 1)
                 )
+
+                if viewModel.showEmail && !viewModel.inboxDisabled {
+                    replyCard(summary: summary, senderLabel: HearthHelpers.formatSenderName(from))
+                }
             }
             .padding(16)
         }
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    @ViewBuilder
+    private func replyCard(summary: InboxMessageSummary, senderLabel: String) -> some View {
+        let currentDraft = replyDrafts[summary.id, default: ""]
+        let canSendReply = viewModel.showEmail
+            && !viewModel.inboxDisabled
+            && viewModel.isOnline
+            && !viewModel.isSendingInboxReply
+            && !currentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                Image(systemName: "arrowshape.turn.up.left")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(EmberTheme.accent)
+                Text("Reply to \(senderLabel)")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(EmberTheme.text)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+            }
+
+            ZStack(alignment: .topLeading) {
+                if currentDraft.isEmpty {
+                    Text("Write a reply…")
+                        .font(.subheadline)
+                        .foregroundStyle(EmberTheme.muted)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 13)
+                        .allowsHitTesting(false)
+                }
+
+                TextEditor(text: replyBinding(for: summary.id))
+                    .scrollContentBackground(.hidden)
+                    .font(.subheadline)
+                    .foregroundStyle(EmberTheme.text)
+                    .tint(EmberTheme.accent)
+                    .frame(minHeight: 100, maxHeight: 180)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+            }
+            .background(EmberTheme.fieldSurface, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(EmberTheme.fieldEdge, lineWidth: 1)
+            )
+
+            HStack(alignment: .center, spacing: 10) {
+                if let status = viewModel.inboxReplyStatuses[summary.id] {
+                    Text(status.message)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(status.isError ? EmberTheme.errorFG : EmberTheme.badgeDeviceFG)
+                } else {
+                    Text("Only tapping Send dispatches this reply.")
+                        .font(.caption2)
+                        .foregroundStyle(EmberTheme.muted)
+                }
+
+                Spacer(minLength: 8)
+
+                // Explicit user Send tap is the sole call site passing `confirmed: true`.
+                Button {
+                    let textToSend = currentDraft
+                    Task {
+                        let sent = await viewModel.sendInboxReplyFromUserTap(
+                            messageID: summary.id,
+                            text: textToSend,
+                            confirmed: true
+                        )
+                        if sent {
+                            replyDrafts[summary.id] = ""
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if viewModel.isSendingInboxReply {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(EmberTheme.onSolid)
+                        } else {
+                            Image(systemName: "paperplane.fill")
+                                .font(.caption.weight(.semibold))
+                        }
+                        Text(viewModel.isSendingInboxReply ? "Sending…" : "Send")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(EmberTheme.onSolid)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(
+                        canSendReply ? EmberTheme.accentFill : EmberTheme.accentFill.opacity(0.45),
+                        in: RoundedRectangle(cornerRadius: 8)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSendReply)
+            }
+        }
+        .padding(16)
+        .background(EmberTheme.paper, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(EmberTheme.border, lineWidth: 1)
+        )
+    }
+
+    private func replyBinding(for messageID: String) -> Binding<String> {
+        Binding(
+            get: { replyDrafts[messageID, default: ""] },
+            set: { updated in
+                replyDrafts[messageID] = updated
+                if viewModel.inboxReplyStatuses[messageID] != nil {
+                    viewModel.inboxReplyStatuses[messageID] = nil
+                }
+            }
+        )
     }
 
     @ViewBuilder

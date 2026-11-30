@@ -1,7 +1,9 @@
+import Helpers
 import SwiftUI
 
 /// Household Memory notes view matching Hearth's `web/index.html` and Android's `MemoryScreen.kt`:
-/// private notes stay encrypted on device; non-private notes sync through the Sprite backend.
+/// private notes stay encrypted on device; non-private notes sync through the Sprite backend,
+/// grouped into canonical sections (Profile, People, Places, Topics, Daily, Notes).
 struct MemoryView: View {
     @Bindable var viewModel: HearthViewModel
     var onBack: (() -> Void)? = nil
@@ -9,6 +11,7 @@ struct MemoryView: View {
     @State private var keyText: String = ""
     @State private var tagsText: String = ""
     @State private var valueText: String = ""
+    @State private var selectedKind: MemoryKind = .note
     @State private var isPrivate: Bool = false
     @State private var isSaving: Bool = false
 
@@ -100,6 +103,23 @@ struct MemoryView: View {
                     )
             }
 
+            HStack {
+                Text("Kind")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EmberTheme.secondaryText)
+
+                Spacer()
+
+                Picker("Kind", selection: $selectedKind) {
+                    ForEach(MemoryKind.allCases) { kind in
+                        Label(kind.sectionTitle, systemImage: kind.systemImage)
+                            .tag(kind)
+                    }
+                }
+                .pickerStyle(.menu)
+                .tint(EmberTheme.accent)
+            }
+
             VStack(alignment: .leading, spacing: 5) {
                 Text("Tags")
                     .font(.caption.weight(.semibold))
@@ -184,12 +204,12 @@ struct MemoryView: View {
         )
     }
 
-    // MARK: - Saved Notes List
+    // MARK: - Saved Notes Grouped by Kind
 
     private var notesSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Saved Notes (\(viewModel.allHouseholdNotes.count))")
+                Text("Saved Memory (\(viewModel.allHouseholdNotes.count))")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(EmberTheme.text)
                 Spacer()
@@ -217,8 +237,35 @@ struct MemoryView: View {
                         .stroke(EmberTheme.border, lineWidth: 1)
                 )
             } else {
-                ForEach(viewModel.allHouseholdNotes) { note in
-                    noteCard(note)
+                ForEach(viewModel.groupedHouseholdNotes, id: \.kind.rawValue) { group in
+                    Section {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(group.items) { note in
+                                noteCard(note)
+                            }
+                        }
+                    } header: {
+                        HStack(spacing: 7) {
+                            Image(systemName: group.kind.systemImage)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(EmberTheme.accent)
+                            Text(group.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(EmberTheme.text)
+                            Text("\(group.items.count)")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(EmberTheme.badgePrivateFG)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(EmberTheme.badgePrivateBG, in: Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .stroke(EmberTheme.badgePrivateBorder, lineWidth: 1)
+                                )
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.top, 4)
+                    }
                 }
             }
         }
@@ -280,12 +327,14 @@ struct MemoryView: View {
             key: keyText,
             value: valueText,
             tagsRaw: tagsText,
+            kind: selectedKind.rawValue,
             isPrivate: isPrivate
         )
         if saved {
             keyText = ""
             tagsText = ""
             valueText = ""
+            selectedKind = .note
             isPrivate = false
         }
     }

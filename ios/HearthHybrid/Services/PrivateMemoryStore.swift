@@ -6,7 +6,40 @@ struct PrivateMemoryNote: Codable, Sendable, Identifiable, Equatable {
     let key: String
     let value: String
     let tags: [String]
+    let kind: String
     let updatedAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case key
+        case value
+        case tags
+        case kind
+        case updatedAt
+    }
+
+    init(
+        key: String,
+        value: String,
+        tags: [String] = [],
+        kind: String = "note",
+        updatedAt: String
+    ) {
+        self.key = key
+        self.value = value
+        self.tags = tags
+        self.kind = kind
+        self.updatedAt = updatedAt
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.key = try c.decode(String.self, forKey: .key)
+        self.value = try c.decodeIfPresent(String.self, forKey: .value) ?? ""
+        self.tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        let rawKind = try c.decodeIfPresent(String.self, forKey: .kind)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.kind = rawKind.isEmpty ? "note" : rawKind.lowercased()
+        self.updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+    }
 }
 
 /// On-device encrypted storage for private memory notes (`.completeFileProtection`).
@@ -31,14 +64,16 @@ actor PrivateMemoryStore {
         return notes
     }
 
-    func upsert(key: String, value: String, tags: [String]) -> [PrivateMemoryNote] {
+    func upsert(key: String, value: String, tags: [String], kind: String = "note") -> [PrivateMemoryNote] {
         var notes = load().filter { $0.key != key }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
+        let normalizedKind = kind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let note = PrivateMemoryNote(
             key: key,
             value: value,
             tags: tags,
+            kind: normalizedKind.isEmpty ? "note" : normalizedKind,
             updatedAt: formatter.string(from: Date())
         )
         notes.insert(note, at: 0)

@@ -138,7 +138,9 @@ public final class FirebaseHybridAI: HybridAIProviding, CloudToolCapableAI {
     private static let cloudSystemPrompt = """
     \(emberSystemPrompt) \
     When web_search is available, use it for live facts, local places, hours, weather, news, or links. \
-    When draft_email is available and the user asks to write or send an email to a recipient, call draft_email so the user can review and confirm sending in the app.
+    When draft_email is available and the user asks to write or send an email to a recipient, call draft_email so the user can review and confirm sending in the app. \
+    When create_reminder is available and the user asks to schedule a reminder, call create_reminder with an ISO-8601 due_at timestamp so the user can approve it. \
+    When save_memory is available and the user asks to save a non-private household note, call save_memory with an appropriate kind (note, profile, person, place, topic, or daily) so the user can approve it.
     """
 
     public init(cloudModelName: String? = nil) {

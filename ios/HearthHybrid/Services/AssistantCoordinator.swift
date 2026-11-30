@@ -34,6 +34,8 @@ struct AssistantResponse: Sendable, Equatable {
     let tokensCloud: Int
     let webSearches: [WebSearchResponse]
     let emailDrafts: [EmailDraft]
+    let reminderProposals: [ReminderApprovalProposal]
+    let memoryProposals: [MemoryApprovalProposal]
     let toolRounds: Int
 
     var canBeSavedAsArtifact: Bool {
@@ -104,6 +106,8 @@ struct AssistantCoordinator: Sendable {
         var tokensCloud = 0
         var webSearches: [WebSearchResponse] = []
         var emailDrafts: [EmailDraft] = []
+        var reminderProposals: [ReminderApprovalProposal] = []
+        var memoryProposals: [MemoryApprovalProposal] = []
         var toolRounds = 0
 
         // 3. Execute on the chosen model role.
@@ -162,6 +166,22 @@ struct AssistantCoordinator: Sendable {
                     body: Redactor.reinsert(draft.body, mapping: mergedMapping)
                 )
             }
+            reminderProposals = cloudResult.reminderProposals.map { proposal in
+                ReminderApprovalProposal(
+                    id: proposal.id,
+                    title: Redactor.reinsert(proposal.title, mapping: mergedMapping),
+                    dueAt: proposal.dueAt,
+                    repeatRule: proposal.repeatRule
+                )
+            }
+            memoryProposals = cloudResult.memoryProposals.map { proposal in
+                MemoryApprovalProposal(
+                    id: proposal.id,
+                    key: Redactor.reinsert(proposal.key, mapping: mergedMapping),
+                    value: Redactor.reinsert(proposal.value, mapping: mergedMapping),
+                    kind: proposal.kind
+                )
+            }
             toolRounds = cloudResult.toolRounds
 
             // Restore placeholders locally on device.
@@ -187,6 +207,8 @@ struct AssistantCoordinator: Sendable {
             ranOn = cloudResult.ranOn
             webSearches = cloudResult.webSearches
             emailDrafts = cloudResult.emailDrafts
+            reminderProposals = cloudResult.reminderProposals
+            memoryProposals = cloudResult.memoryProposals
             toolRounds = cloudResult.toolRounds
 
             let extraTokens = (cloudResult.extraTextChars + 3) / 4
@@ -257,6 +279,8 @@ struct AssistantCoordinator: Sendable {
             tokensCloud: tokensCloud,
             webSearches: webSearches,
             emailDrafts: emailDrafts,
+            reminderProposals: reminderProposals,
+            memoryProposals: memoryProposals,
             toolRounds: toolRounds
         )
     }

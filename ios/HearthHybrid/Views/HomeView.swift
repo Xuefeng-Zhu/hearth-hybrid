@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Hearth Home dashboard screen matching `HomeScreen.kt`, `h1.png`, and `morning.png`:
 /// nav title "Home", status chips top-right, large serif date heading, and cards for
-/// "Today", "Weather", "Inbox", "Memory", "Routing", and "Ask Ember" with tab-switching links.
+/// "Today", "Goals", "Weather", "Feed", "Inbox", "Memory", "Routing", and "Ask Ember".
 struct HomeView: View {
     @Bindable var viewModel: HearthViewModel
     let onOpenChat: (String?) -> Void
@@ -13,6 +13,8 @@ struct HomeView: View {
     let onOpenReminders: () -> Void
     let onOpenMemory: () -> Void
     let onOpenTimeline: () -> Void
+
+    @State private var newGoalTitle: String = ""
 
     private var todayHeading: String {
         let formatter = DateFormatter()
@@ -89,7 +91,9 @@ struct HomeView: View {
                             .padding(.bottom, 4)
 
                         todayCard
+                        goalsCard
                         weatherCard
+                        feedCard
                         if viewModel.showEmail {
                             inboxCard
                         }
@@ -100,6 +104,7 @@ struct HomeView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 20)
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .refreshable {
                     await viewModel.refreshAvailability()
                     await viewModel.refreshSprite()
@@ -195,7 +200,184 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - 2. Weather Card (default Redmond 47.68, -122.15)
+    // MARK: - 2. Goals Card (Progress Bars, Add, +10% Progress, Done)
+
+    private var goalsCard: some View {
+        let canAdd = !newGoalTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        return HearthHomeCard(
+            systemImage: "target",
+            title: "Goals",
+            primaryFooterLabel: "Refresh goals",
+            onPrimaryFooterClick: {
+                Task { await viewModel.refreshGoalsQuietly() }
+            },
+            secondaryFooterLabel: "Ask about goals",
+            onSecondaryFooterClick: {
+                onOpenChat("Help us break down our current household goals into next steps.")
+            },
+            onRefreshClick: {
+                Task { await viewModel.refreshGoalsQuietly() }
+            }
+        ) {
+            VStack(alignment: .leading, spacing: 12) {
+                // Quick Add Goal row
+                HStack(spacing: 8) {
+                    TextField("Add a household goal…", text: $newGoalTitle)
+                        .font(.subheadline)
+                        .foregroundStyle(EmberTheme.text)
+                        .tint(EmberTheme.accent)
+                        .submitLabel(.done)
+                        .onSubmit {
+                            submitNewGoal()
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(EmberTheme.fieldSurface, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(EmberTheme.fieldEdge, lineWidth: 1)
+                        )
+
+                    Button {
+                        submitNewGoal()
+                    } label: {
+                        Text("Add")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(EmberTheme.onSolid)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(
+                                canAdd ? EmberTheme.accentFill : EmberTheme.accentFill.opacity(0.45),
+                                in: RoundedRectangle(cornerRadius: 8)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canAdd)
+                }
+
+                if viewModel.isLoadingGoals && viewModel.goals.isEmpty {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(EmberTheme.accent)
+                        Text("Loading goals…")
+                            .font(.subheadline)
+                            .foregroundStyle(EmberTheme.muted)
+                    }
+                } else if viewModel.goals.isEmpty {
+                    Text("No household goals yet. Add one above to track progress together.")
+                        .font(.subheadline)
+                        .foregroundStyle(EmberTheme.muted)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(viewModel.goals) { goal in
+                            let clamped = HearthHelpers.clampGoalProgress(goal.progress)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text(goal.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(goal.done ? EmberTheme.muted : EmberTheme.text)
+                                        .strikethrough(goal.done)
+                                        .lineLimit(2)
+
+                                    Spacer(minLength: 4)
+
+                                    Text("\(clamped)%")
+                                        .font(.caption.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(goal.done ? EmberTheme.badgeDeviceFG : EmberTheme.secondaryText)
+                                }
+
+                                ProgressView(value: Double(clamped), total: 100.0)
+                                    .tint(goal.done ? EmberTheme.badgeDeviceFG : EmberTheme.accentFill)
+
+                                HStack(spacing: 8) {
+                                    if let target = goal.targetDate, !target.isEmpty {
+                                        Text("Target: \(target)")
+                                            .font(.caption2)
+                                            .foregroundStyle(EmberTheme.muted)
+                                    }
+
+                                    Spacer(minLength: 4)
+
+                                    Button {
+                                        Task { await viewModel.incrementGoalProgress(goal) }
+                                    } label: {
+                                        Text("+10%")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(EmberTheme.actionText)
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 5)
+                                            .background(EmberTheme.accentLight, in: RoundedRectangle(cornerRadius: 6))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 6)
+                                                    .stroke(EmberTheme.secondaryButtonBorder, lineWidth: 1)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(goal.done || clamped >= 100)
+                                    .opacity(goal.done || clamped >= 100 ? 0.5 : 1.0)
+
+                                    Button {
+                                        Task { await viewModel.markGoalDone(goal) }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: goal.done ? "checkmark.circle.fill" : "checkmark")
+                                                .font(.system(size: 10, weight: .semibold))
+                                            Text("Done")
+                                                .font(.caption2.weight(.semibold))
+                                        }
+                                        .foregroundStyle(goal.done ? EmberTheme.badgeDeviceFG : EmberTheme.onSolid)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            goal.done ? EmberTheme.badgeDeviceBG : EmberTheme.accentFill,
+                                            in: RoundedRectangle(cornerRadius: 6)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 6)
+                                                .stroke(goal.done ? EmberTheme.badgeDeviceBorder : .clear, lineWidth: 1)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Button {
+                                        Task { await viewModel.deleteGoal(goal) }
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(EmberTheme.muted)
+                                            .frame(width: 24, height: 24)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Delete goal \(goal.title)")
+                                }
+                            }
+                            .padding(10)
+                            .background(EmberTheme.panelMuted, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(EmberTheme.border, lineWidth: 1)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func submitNewGoal() {
+        let title = newGoalTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        newGoalTitle = ""
+        Task {
+            await viewModel.addGoal(title: title)
+        }
+    }
+
+    // MARK: - 3. Weather Card (default Redmond 47.68, -122.15)
 
     private var weatherCard: some View {
         let currentCode = viewModel.weather?.current?.weatherCode
@@ -326,7 +508,125 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - 3. Inbox Card (latest 3, tap -> Inbox tab)
+    // MARK: - 4. Feed Card (Default Topics: "family activities Seattle", "AI news")
+
+    private var feedCard: some View {
+        HearthHomeCard(
+            systemImage: "newspaper",
+            title: "Feed",
+            primaryFooterLabel: "Refresh feed",
+            onPrimaryFooterClick: {
+                Task { await viewModel.refreshFeedQuietly() }
+            },
+            secondaryFooterLabel: "Ask about feed",
+            onSecondaryFooterClick: {
+                let joined = viewModel.feedTopics.joined(separator: " and ")
+                onOpenChat("Summarize highlights for \(joined).")
+            },
+            onRefreshClick: {
+                Task { await viewModel.refreshFeedQuietly() }
+            }
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(viewModel.feedTopics, id: \.self) { topic in
+                            Text(topic)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(EmberTheme.accent)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(EmberTheme.accentLight, in: Capsule())
+                        }
+                    }
+                }
+
+                if viewModel.isLoadingFeed && viewModel.feedSections.isEmpty {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(EmberTheme.accent)
+                        Text("Loading topic feed…")
+                            .font(.subheadline)
+                            .foregroundStyle(EmberTheme.muted)
+                    }
+                } else if viewModel.feedSections.isEmpty {
+                    Text(
+                        viewModel.isOnline
+                            ? "No feed items right now. Tap Refresh feed to check again."
+                            : "Connect Sprite backend to load household topic feeds."
+                    )
+                    .font(.subheadline)
+                    .foregroundStyle(EmberTheme.muted)
+                } else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(viewModel.feedSections) { section in
+                            let safeLinks = section.results.compactMap { item -> (WebSearchItem, URL)? in
+                                let trimmed = item.url.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard HearthHelpers.isSafeWebURL(trimmed), let url = URL(string: trimmed) else {
+                                    return nil
+                                }
+                                return (item, url)
+                            }
+
+                            if !safeLinks.isEmpty {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(section.topic)
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(EmberTheme.text)
+
+                                    ForEach(Array(safeLinks.prefix(3).enumerated()), id: \.offset) { _, pair in
+                                        let item = pair.0
+                                        let url = pair.1
+                                        let host = HearthHelpers.extractHostLabel(url.absoluteString)
+                                        let displayTitle = item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                            ? (host.isEmpty ? url.absoluteString : host)
+                                            : item.title
+
+                                        Link(destination: url) {
+                                            HStack(alignment: .top, spacing: 8) {
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    Text(displayTitle)
+                                                        .font(.subheadline.weight(.medium))
+                                                        .foregroundStyle(EmberTheme.text)
+                                                        .lineLimit(2)
+                                                        .multilineTextAlignment(.leading)
+
+                                                    if !host.isEmpty {
+                                                        Text(host)
+                                                            .font(.caption2)
+                                                            .foregroundStyle(EmberTheme.muted)
+                                                    }
+                                                }
+
+                                                Spacer(minLength: 4)
+
+                                                Image(systemName: "arrow.up.right")
+                                                    .font(.system(size: 11, weight: .semibold))
+                                                    .foregroundStyle(EmberTheme.accent)
+                                                    .padding(.top, 3)
+                                            }
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 8)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(EmberTheme.panelMuted, in: RoundedRectangle(cornerRadius: 9))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 9)
+                                                    .stroke(EmberTheme.border, lineWidth: 1)
+                                            )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 5. Inbox Card (latest 3, tap -> Inbox tab)
 
     private var inboxCard: some View {
         HearthHomeCard(
@@ -449,7 +749,7 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - 4. Memory Card
+    // MARK: - 6. Memory Card
 
     private var memoryCard: some View {
         let allNotes = viewModel.allHouseholdNotes
@@ -526,7 +826,7 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - 5. Routing Card
+    // MARK: - 7. Routing Card
 
     private var routingCard: some View {
         let status = onDeviceStatusSummary
@@ -612,7 +912,7 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - 6. Ask Ember Shortcut Card
+    // MARK: - 8. Ask Ember Shortcut Card
 
     private var askEmberCard: some View {
         HearthHomeCard(
@@ -631,7 +931,7 @@ struct HomeView: View {
                         .frame(width: 50, height: 50)
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Start a conversation in Main")
+                        Text("Start a conversation in \(viewModel.currentThreadTitle)")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(EmberTheme.text)
                         Text("Private notes stay on your iPhone; complex private plans are redacted locally before reaching cloud Gemini.")
@@ -736,7 +1036,6 @@ private struct HearthHomeCard<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Card header: tinted icon square + serif title + ellipsis menu
             HStack(spacing: 11) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 8)
@@ -776,13 +1075,11 @@ private struct HearthHomeCard<Content: View>: View {
             .padding(.top, 14)
             .padding(.bottom, 10)
 
-            // Card body
             content()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 14)
 
-            // Card footer
             Rectangle()
                 .fill(EmberTheme.border)
                 .frame(height: 1)

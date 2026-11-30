@@ -39,6 +39,84 @@ public struct GeocodedCity: Codable, Sendable, Equatable {
     }
 }
 
+/// Canonical memory note kinds matching `PUT /v1/memory` (`note|profile|person|place|topic|daily`)
+/// in display section order: Profile, People, Places, Topics, Daily, Notes.
+public enum MemoryKind: String, CaseIterable, Codable, Sendable, Identifiable, Equatable {
+    case profile = "profile"
+    case person = "person"
+    case place = "place"
+    case topic = "topic"
+    case daily = "daily"
+    case note = "note"
+
+    public var id: String { rawValue }
+
+    public var sectionTitle: String {
+        switch self {
+        case .profile: return "Profile"
+        case .person: return "People"
+        case .place: return "Places"
+        case .topic: return "Topics"
+        case .daily: return "Daily"
+        case .note: return "Notes"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .profile: return "person.crop.circle"
+        case .person: return "person.2"
+        case .place: return "mappin.and.ellipse"
+        case .topic: return "book"
+        case .daily: return "clock"
+        case .note: return "doc.text"
+        }
+    }
+}
+
+/// Grouped section of memory notes for a specific `MemoryKind`.
+public struct MemoryKindGroup<Item: Sendable>: Sendable {
+    public let kind: MemoryKind
+    public let title: String
+    public let items: [Item]
+
+    public init(kind: MemoryKind, title: String? = nil, items: [Item]) {
+        self.kind = kind
+        self.title = title ?? kind.sectionTitle
+        self.items = items
+    }
+}
+
+extension MemoryKindGroup: Equatable where Item: Equatable {}
+
+/// Validated `create_reminder` tool call arguments awaiting explicit user approval.
+public struct ValidatedReminderApproval: Sendable, Equatable {
+    public let title: String
+    public let dueAtISO: String
+    public let dueDate: Date
+    public let repeatRule: String
+
+    public init(title: String, dueAtISO: String, dueDate: Date, repeatRule: String = "none") {
+        self.title = title
+        self.dueAtISO = dueAtISO
+        self.dueDate = dueDate
+        self.repeatRule = repeatRule
+    }
+}
+
+/// Validated `save_memory` tool call arguments awaiting explicit user approval.
+public struct ValidatedMemoryApproval: Sendable, Equatable {
+    public let key: String
+    public let value: String
+    public let kind: MemoryKind
+
+    public init(key: String, value: String, kind: MemoryKind = .note) {
+        self.key = key
+        self.value = value
+        self.kind = kind
+    }
+}
+
 private struct OpenMeteoGeocodeResponse: Codable, Sendable {
     let results: [OpenMeteoGeocodeItem]?
 }
@@ -57,6 +135,18 @@ public enum HearthHelpers {
     public static let defaultWeatherLat: Double = 47.68
     public static let defaultWeatherLon: Double = -122.15
     public static let defaultWeatherLabel: String = "Redmond, WA"
+    public static let defaultFeedTopics: [String] = [
+        "family activities Seattle",
+        "AI news",
+    ]
+
+    private static let allowedRepeatRules: Set<String> = [
+        "none",
+        "daily",
+        "weekdays",
+        "weekly",
+        "monthly",
+    ]
 
     private static let wmoTextByCode: [Int: String] = [
         0: "Clear sky",
@@ -389,6 +479,177 @@ public enum HearthHelpers {
     public static func parseGeocodeResponse(_ jsonString: String) -> GeocodedCity? {
         guard let data = jsonString.data(using: .utf8) else { return nil }
         return parseGeocodeResponse(data)
+    }
+
+    // MARK: - Memory Kind Grouping, Client-Side List Filtering & Approval Validation
+
+    /// Normalize a raw memory kind string into a canonical `MemoryKind` (defaults to `.note`).
+    public static func normalizeMemoryKind(_ raw: String?) -> MemoryKind {
+        let cleaned = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        switch cleaned {
+        case "profile":
+            return .profile
+        case "person", "people":
+            return .person
+        case "place", "places":
+            return .place
+        case "topic", "topics":
+            return .topic
+        case "daily":
+            return .daily
+        case "note", "notes", "":
+            return .note
+        default:
+            return .note
+        }
+    }
+
+    /// Group memory notes into non-empty sections in canonical Hearth order:
+    /// Profile, People, Places, Topics, Daily, Notes.
+    public static func groupNotesByKind<Item: Sendable>(
+        _ items: [Item],
+        kindOf: (Item) -> String?
+    ) -> [MemoryKindGroup<Item>] {
+        guard !items.isEmpty else { return [] }
+        var buckets: [MemoryKind: [Item]] = [:]
+        for item in items {
+            let kind = normalizeMemoryKind(kindOf(item))
+            buckets[kind, default: []].append(item)
+        }
+        return MemoryKind.allCases.compactMap { kind in
+            guard let groupItems = buckets[kind], !groupItems.isEmpty else { return nil }
+            return MemoryKindGroup(kind: kind, title: kind.sectionTitle, items: groupItems)
+        }
+    }
+
+    /// Filter a list of items client-side against a search query across multiple text fields.
+    public static func filterItems<Item>(
+        _ items: [Item],
+        query: String?,
+        fields: (Item) -> [String]
+    ) -> [Item] {
+        guard let trimmed = query?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty
+        else {
+            return items
+        }
+        return items.filter { item in
+            fields(item).contains { field in
+                field.range(of: trimmed, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            }
+        }
+    }
+
+    public static func parseFlexibleISODate(_ raw: String?) -> Date? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty
+        else {
+            return nil
+        }
+        if let exact = parseISODate(trimmed) {
+            return exact
+        }
+        let posix = Locale(identifier: "en_US_POSIX")
+        let utc = TimeZone(secondsFromGMT: 0)
+        for format in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm"] {
+            let formatter = DateFormatter()
+            formatter.locale = posix
+            formatter.timeZone = utc
+            formatter.dateFormat = format
+            if let date = formatter.date(from: trimmed) {
+                return date
+            }
+        }
+        return nil
+    }
+
+    /// Validate `create_reminder { title, due_at, repeat? }` tool arguments before surfacing an approval card.
+    public static func validateCreateReminderArgs(
+        title: String?,
+        dueAt: String?,
+        repeatRule: String? = nil
+    ) -> ValidatedReminderApproval? {
+        guard let rawTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawTitle.isEmpty,
+              let rawDue = dueAt?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawDue.isEmpty,
+              let parsedDate = parseFlexibleISODate(rawDue)
+        else {
+            return nil
+        }
+
+        let cleanRepeat = repeatRule?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let resolvedRepeat = cleanRepeat.isEmpty ? "none" : cleanRepeat
+        guard allowedRepeatRules.contains(resolvedRepeat) else {
+            return nil
+        }
+
+        return ValidatedReminderApproval(
+            title: String(rawTitle.prefix(200)),
+            dueAtISO: rawDue,
+            dueDate: parsedDate,
+            repeatRule: resolvedRepeat
+        )
+    }
+
+    /// Validate `save_memory { key, value, kind }` tool arguments before surfacing an approval card.
+    public static func validateSaveMemoryArgs(
+        key: String?,
+        value: String?,
+        kind: String? = nil
+    ) -> ValidatedMemoryApproval? {
+        guard let cleanKey = key?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !cleanKey.isEmpty,
+              let cleanValue = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !cleanValue.isEmpty
+        else {
+            return nil
+        }
+
+        let cleanKind = kind?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let resolvedKind: MemoryKind
+        switch cleanKind {
+        case "", "note", "notes":
+            resolvedKind = .note
+        case "profile":
+            resolvedKind = .profile
+        case "person", "people":
+            resolvedKind = .person
+        case "place", "places":
+            resolvedKind = .place
+        case "topic", "topics":
+            resolvedKind = .topic
+        case "daily":
+            resolvedKind = .daily
+        default:
+            return nil
+        }
+
+        return ValidatedMemoryApproval(
+            key: String(cleanKey.prefix(120)),
+            value: cleanValue,
+            kind: resolvedKind
+        )
+    }
+
+    /// Clamp a household goal progress value into `0...100`.
+    public static func clampGoalProgress(_ progress: Int) -> Int {
+        min(max(progress, 0), 100)
+    }
+
+    /// Allow `https://` or `http://` URLs with a non-empty host for external Feed browser links.
+    public static func isSafeWebURL(_ rawURL: String?) -> Bool {
+        guard let trimmed = rawURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              let components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let host = components.host,
+              !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            return false
+        }
+        return true
     }
 
     private static func replacingRegex(_ pattern: String, in input: String, with template: String) -> String {

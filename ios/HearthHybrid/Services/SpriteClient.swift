@@ -36,19 +36,28 @@ struct SyncedMemoryNote: Codable, Sendable, Identifiable, Equatable {
     let key: String
     let value: String
     let tags: [String]
+    let kind: String
     let updatedAt: String
 
     enum CodingKeys: String, CodingKey {
         case key
         case value
         case tags
+        case kind
         case updatedAt = "updated_at"
     }
 
-    init(key: String, value: String, tags: [String] = [], updatedAt: String = "") {
+    init(
+        key: String,
+        value: String,
+        tags: [String] = [],
+        kind: String = "note",
+        updatedAt: String = ""
+    ) {
         self.key = key
         self.value = value
         self.tags = tags
+        self.kind = kind
         self.updatedAt = updatedAt
     }
 
@@ -57,6 +66,10 @@ struct SyncedMemoryNote: Codable, Sendable, Identifiable, Equatable {
         self.key = try c.decode(String.self, forKey: .key)
         self.value = try c.decodeIfPresent(String.self, forKey: .value) ?? ""
         self.tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
+        let rawKind = try c.decodeIfPresent(String.self, forKey: .kind)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased() ?? ""
+        self.kind = rawKind.isEmpty ? "note" : rawKind
         self.updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
     }
 }
@@ -435,6 +448,22 @@ struct HearthSkill: Codable, Sendable, Identifiable, Equatable {
     let sensitivity: String
     let tools: [String]
     let prompt: String
+    let builtin: Bool
+    let name: String?
+    let markdown: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case icon
+        case description
+        case sensitivity
+        case tools
+        case prompt
+        case builtin
+        case name
+        case markdown
+    }
 
     init(
         id: String,
@@ -443,7 +472,10 @@ struct HearthSkill: Codable, Sendable, Identifiable, Equatable {
         description: String = "",
         sensitivity: String = "low",
         tools: [String] = [],
-        prompt: String = ""
+        prompt: String = "",
+        builtin: Bool = true,
+        name: String? = nil,
+        markdown: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -452,20 +484,40 @@ struct HearthSkill: Codable, Sendable, Identifiable, Equatable {
         self.sensitivity = sensitivity
         self.tools = tools
         self.prompt = prompt
+        self.builtin = builtin
+        self.name = name
+        self.markdown = markdown
     }
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let decodedID = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
         self.id = decodedID.isEmpty ? UUID().uuidString : decodedID
-        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? self.id
+        let decodedName = try c.decodeIfPresent(String.self, forKey: .name)
+        self.name = decodedName
+        let decodedTitle = try c.decodeIfPresent(String.self, forKey: .title)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let fallbackName = decodedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.title = !decodedTitle.isEmpty ? decodedTitle : (!fallbackName.isEmpty ? fallbackName : self.id)
         let rawIcon = try c.decodeIfPresent(String.self, forKey: .icon) ?? "skill"
         self.icon = rawIcon.isEmpty ? "skill" : rawIcon
         self.description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
         let rawSens = try c.decodeIfPresent(String.self, forKey: .sensitivity) ?? "low"
         self.sensitivity = rawSens.isEmpty ? "low" : rawSens
         self.tools = try c.decodeIfPresent([String].self, forKey: .tools) ?? []
-        self.prompt = try c.decodeIfPresent(String.self, forKey: .prompt) ?? ""
+        let decodedMarkdown = try c.decodeIfPresent(String.self, forKey: .markdown)
+        self.markdown = decodedMarkdown
+        let decodedPrompt = try c.decodeIfPresent(String.self, forKey: .prompt)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let fallbackMarkdown = decodedMarkdown?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.prompt = !decodedPrompt.isEmpty ? decodedPrompt : fallbackMarkdown
+        if let boolVal = try? c.decodeIfPresent(Bool.self, forKey: .builtin) {
+            self.builtin = boolVal
+        } else if let intVal = try? c.decodeIfPresent(Int.self, forKey: .builtin) {
+            self.builtin = intVal != 0
+        } else {
+            self.builtin = true
+        }
     }
 }
 
@@ -676,6 +728,441 @@ struct EmailDraft: Codable, Sendable, Identifiable, Equatable {
     }
 }
 
+struct ReminderApprovalProposal: Codable, Sendable, Identifiable, Equatable {
+    let id: UUID
+    let title: String
+    let dueAt: String
+    let repeatRule: String
+
+    init(id: UUID = UUID(), title: String, dueAt: String, repeatRule: String = "none") {
+        self.id = id
+        self.title = title
+        self.dueAt = dueAt
+        self.repeatRule = repeatRule
+    }
+}
+
+struct MemoryApprovalProposal: Codable, Sendable, Identifiable, Equatable {
+    let id: UUID
+    let key: String
+    let value: String
+    let kind: String
+
+    init(id: UUID = UUID(), key: String, value: String, kind: String = "note") {
+        self.id = id
+        self.key = key
+        self.value = value
+        self.kind = kind
+    }
+}
+
+// MARK: - Parity Extras DTOs (`docs/API-EXTRAS.md`)
+
+struct SpriteThread: Codable, Sendable, Identifiable, Equatable {
+    let id: String
+    let title: String
+    let summary: String
+    let pinned: Bool
+    let messageCount: Int
+    let createdAt: String
+    let updatedAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case summary
+        case pinned
+        case messageCount = "message_count"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+    }
+
+    init(
+        id: String,
+        title: String,
+        summary: String = "",
+        pinned: Bool = false,
+        messageCount: Int = 0,
+        createdAt: String = "",
+        updatedAt: String = ""
+    ) {
+        self.id = id
+        self.title = title
+        self.summary = summary
+        self.pinned = pinned
+        self.messageCount = messageCount
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        self.id = rawID.isEmpty ? UUID().uuidString : rawID
+        let rawTitle = try c.decodeIfPresent(String.self, forKey: .title)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.title = rawTitle.isEmpty ? "New chat" : rawTitle
+        self.summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        if let boolVal = try? c.decodeIfPresent(Bool.self, forKey: .pinned) {
+            self.pinned = boolVal
+        } else if let intVal = try? c.decodeIfPresent(Int.self, forKey: .pinned) {
+            self.pinned = intVal != 0
+        } else {
+            self.pinned = false
+        }
+        self.messageCount = try c.decodeIfPresent(Int.self, forKey: .messageCount) ?? 0
+        self.createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        self.updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+    }
+}
+
+struct SpriteThreadMessageMeta: Codable, Sendable, Equatable {
+    let badge: String?
+    let route: String?
+
+    enum CodingKeys: String, CodingKey {
+        case badge
+        case route
+    }
+
+    init(badge: String? = nil, route: String? = nil) {
+        self.badge = badge
+        self.route = route
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.badge = try? c.decodeIfPresent(String.self, forKey: .badge)
+        self.route = try? c.decodeIfPresent(String.self, forKey: .route)
+    }
+}
+
+struct SpriteThreadMessage: Codable, Sendable, Identifiable, Equatable {
+    let id: String
+    let role: String
+    let content: String
+    let meta: SpriteThreadMessageMeta?
+    let createdAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case role
+        case content
+        case meta
+        case createdAt = "created_at"
+    }
+
+    init(
+        id: String = UUID().uuidString,
+        role: String,
+        content: String,
+        meta: SpriteThreadMessageMeta? = nil,
+        createdAt: String = ""
+    ) {
+        self.id = id
+        self.role = role
+        self.content = content
+        self.meta = meta
+        self.createdAt = createdAt
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        self.id = rawID.isEmpty ? UUID().uuidString : rawID
+        self.role = try c.decodeIfPresent(String.self, forKey: .role) ?? "assistant"
+        self.content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
+        self.meta = try? c.decodeIfPresent(SpriteThreadMessageMeta.self, forKey: .meta)
+        self.createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+    }
+}
+
+struct ThreadMessagesResponse: Codable, Sendable, Equatable {
+    let thread: SpriteThread?
+    let messages: [SpriteThreadMessage]
+
+    init(thread: SpriteThread? = nil, messages: [SpriteThreadMessage] = []) {
+        self.thread = thread
+        self.messages = messages
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.thread = try c.decodeIfPresent(SpriteThread.self, forKey: .thread)
+        self.messages = try c.decodeIfPresent([SpriteThreadMessage].self, forKey: .messages) ?? []
+    }
+}
+
+struct ThreadSearchResult: Codable, Sendable, Identifiable, Equatable {
+    var id: String {
+        messageID.isEmpty ? "\(threadID):\(createdAt):\(snippet.prefix(24))" : messageID
+    }
+    let messageID: String
+    let threadID: String
+    let threadTitle: String
+    let role: String
+    let snippet: String
+    let createdAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case messageID = "message_id"
+        case threadID = "thread_id"
+        case threadTitle = "thread_title"
+        case role
+        case snippet
+        case createdAt = "created_at"
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.messageID = try c.decodeIfPresent(String.self, forKey: .messageID) ?? ""
+        self.threadID = try c.decodeIfPresent(String.self, forKey: .threadID) ?? ""
+        let rawTitle = try c.decodeIfPresent(String.self, forKey: .threadTitle)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.threadTitle = rawTitle.isEmpty ? "Chat" : rawTitle
+        self.role = try c.decodeIfPresent(String.self, forKey: .role) ?? "assistant"
+        self.snippet = try c.decodeIfPresent(String.self, forKey: .snippet) ?? ""
+        self.createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+    }
+}
+
+struct DeleteThreadResponse: Codable, Sendable, Equatable {
+    let deleted: Bool
+    let checkpointID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case deleted
+        case checkpointID = "checkpoint_id"
+    }
+
+    init(deleted: Bool = true, checkpointID: String? = nil) {
+        self.deleted = deleted
+        self.checkpointID = checkpointID
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let boolVal = try? c.decodeIfPresent(Bool.self, forKey: .deleted) {
+            self.deleted = boolVal
+        } else if let intVal = try? c.decodeIfPresent(Int.self, forKey: .deleted) {
+            self.deleted = intVal != 0
+        } else {
+            self.deleted = true
+        }
+        self.checkpointID = try c.decodeIfPresent(String.self, forKey: .checkpointID)
+    }
+}
+
+struct SavedSkillResponse: Codable, Sendable, Equatable {
+    let skill: HearthSkill?
+    let checkpointID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case skill
+        case checkpointID = "checkpoint_id"
+    }
+}
+
+struct HearthGoal: Codable, Sendable, Identifiable, Equatable {
+    let id: String
+    let title: String
+    let targetDate: String?
+    let progress: Int
+    let notes: String
+    let done: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case targetDate = "target_date"
+        case progress
+        case notes
+        case done
+    }
+
+    init(
+        id: String,
+        title: String,
+        targetDate: String? = nil,
+        progress: Int = 0,
+        notes: String = "",
+        done: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.targetDate = targetDate
+        self.progress = min(max(progress, 0), 100)
+        self.notes = notes
+        self.done = done
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        self.id = rawID.isEmpty ? UUID().uuidString : rawID
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        let rawTarget = try c.decodeIfPresent(String.self, forKey: .targetDate)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.targetDate = (rawTarget?.isEmpty == false) ? rawTarget : nil
+        if let intProg = try? c.decodeIfPresent(Int.self, forKey: .progress) {
+            self.progress = min(max(intProg, 0), 100)
+        } else if let dblProg = try? c.decodeIfPresent(Double.self, forKey: .progress) {
+            self.progress = min(max(Int(dblProg.rounded()), 0), 100)
+        } else {
+            self.progress = 0
+        }
+        self.notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        if let boolDone = try? c.decodeIfPresent(Bool.self, forKey: .done) {
+            self.done = boolDone
+        } else if let intDone = try? c.decodeIfPresent(Int.self, forKey: .done) {
+            self.done = intDone != 0
+        } else {
+            self.done = false
+        }
+    }
+}
+
+struct SavedGoalResponse: Codable, Sendable, Equatable {
+    let goal: HearthGoal?
+    let checkpointID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case goal
+        case checkpointID = "checkpoint_id"
+    }
+}
+
+struct MutationCheckpointResponse: Codable, Sendable, Equatable {
+    let deleted: Bool?
+    let cancelled: Bool?
+    let checkpointID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case deleted
+        case cancelled
+        case checkpointID = "checkpoint_id"
+    }
+
+    init(deleted: Bool? = nil, cancelled: Bool? = nil, checkpointID: String? = nil) {
+        self.deleted = deleted
+        self.cancelled = cancelled
+        self.checkpointID = checkpointID
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.deleted = try? c.decodeIfPresent(Bool.self, forKey: .deleted)
+        self.cancelled = try? c.decodeIfPresent(Bool.self, forKey: .cancelled)
+        self.checkpointID = try c.decodeIfPresent(String.self, forKey: .checkpointID)
+    }
+}
+
+struct SavedMemoryResponse: Codable, Sendable, Equatable {
+    let note: SyncedMemoryNote?
+    let checkpointID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case note
+        case checkpointID = "checkpoint_id"
+    }
+}
+
+struct CreatedReminderResponse: Codable, Sendable, Equatable {
+    let reminder: SpriteReminder?
+    let checkpointID: String?
+
+    enum CodingKeys: String, CodingKey {
+        case reminder
+        case checkpointID = "checkpoint_id"
+    }
+}
+
+struct ReminderRun: Codable, Sendable, Identifiable, Equatable {
+    let id: String
+    let reminderID: String
+    let title: String
+    let firedAt: String
+    let delivered: Bool
+    let channel: String
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case reminderID = "reminder_id"
+        case title
+        case firedAt = "fired_at"
+        case delivered
+        case channel
+    }
+
+    init(
+        id: String,
+        reminderID: String = "",
+        title: String,
+        firedAt: String,
+        delivered: Bool = true,
+        channel: String = ""
+    ) {
+        self.id = id
+        self.reminderID = reminderID
+        self.title = title
+        self.firedAt = firedAt
+        self.delivered = delivered
+        self.channel = channel
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let rawID = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        self.id = rawID.isEmpty ? UUID().uuidString : rawID
+        self.reminderID = try c.decodeIfPresent(String.self, forKey: .reminderID) ?? ""
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        self.firedAt = try c.decodeIfPresent(String.self, forKey: .firedAt) ?? ""
+        if let boolVal = try? c.decodeIfPresent(Bool.self, forKey: .delivered) {
+            self.delivered = boolVal
+        } else if let intVal = try? c.decodeIfPresent(Int.self, forKey: .delivered) {
+            self.delivered = intVal != 0
+        } else {
+            self.delivered = false
+        }
+        self.channel = try c.decodeIfPresent(String.self, forKey: .channel) ?? ""
+    }
+}
+
+struct FeedSection: Codable, Sendable, Identifiable, Equatable {
+    var id: String { topic }
+    let topic: String
+    let results: [WebSearchItem]
+
+    init(topic: String, results: [WebSearchItem] = []) {
+        self.topic = topic
+        self.results = results
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.topic = try c.decodeIfPresent(String.self, forKey: .topic) ?? ""
+        let rawResults = try c.decodeIfPresent([WebSearchItem].self, forKey: .results) ?? []
+        self.results = rawResults.filter { !$0.url.isEmpty }
+    }
+}
+
+struct InboxReplyResponse: Codable, Sendable, Equatable {
+    let sent: Bool
+
+    init(sent: Bool = true) {
+        self.sent = sent
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let boolVal = try? c.decodeIfPresent(Bool.self, forKey: .sent) {
+            self.sent = boolVal
+        } else {
+            self.sent = true
+        }
+    }
+}
+
 // MARK: - Client Errors
 
 enum SpriteClientError: Error, LocalizedError, Sendable {
@@ -707,9 +1194,16 @@ enum SpriteClientError: Error, LocalizedError, Sendable {
 private struct HealthResponse: Decodable { let status: String }
 private struct MemoryListResponse: Decodable { let notes: [SyncedMemoryNote]? }
 private struct ReminderListResponse: Decodable { let reminders: [SpriteReminder]? }
+private struct ReminderRunsListResponse: Decodable { let runs: [ReminderRun]? }
 private struct TimelineListResponse: Decodable { let events: [TimelineEvent]? }
 private struct SkillsListResponse: Decodable { let skills: [HearthSkill]? }
 private struct ArtifactsListResponse: Decodable { let artifacts: [HearthArtifact]? }
+private struct ThreadsListResponse: Decodable { let threads: [SpriteThread]? }
+private struct SingleThreadResponse: Decodable { let thread: SpriteThread? }
+private struct SingleThreadMessageResponse: Decodable { let message: SpriteThreadMessage? }
+private struct ThreadSearchResponse: Decodable { let results: [ThreadSearchResult]? }
+private struct GoalsListResponse: Decodable { let goals: [HearthGoal]? }
+private struct FeedResponse: Decodable { let sections: [FeedSection]? }
 private struct EmptyJSONResponse: Decodable {}
 private struct ErrorEnvelope: Decodable { let error: String? }
 
@@ -729,14 +1223,65 @@ private struct PutMemoryRequest: Encodable {
     let key: String
     let value: String
     let tags: [String]
+    let kind: String
     let isPrivate: Bool
 
     enum CodingKeys: String, CodingKey {
         case key
         case value
         case tags
+        case kind
         case isPrivate = "private"
     }
+}
+
+private struct CreateThreadRequest: Encodable {
+    let title: String?
+}
+
+private struct UpdateThreadRequest: Encodable {
+    let title: String?
+    let summary: String?
+    let pinned: Bool?
+}
+
+private struct AddThreadMessageRequest: Encodable {
+    let role: String
+    let content: String
+    let meta: SpriteThreadMessageMeta?
+}
+
+private struct UpsertSkillRequest: Encodable {
+    let title: String
+    let name: String
+    let description: String
+    let prompt: String
+    let markdown: String
+}
+
+private struct UpsertGoalRequest: Encodable {
+    let title: String?
+    let targetDate: String?
+    let progress: Int?
+    let notes: String?
+    let done: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case targetDate = "target_date"
+        case progress
+        case notes
+        case done
+    }
+}
+
+private struct FeedRequest: Encodable {
+    let topics: [String]
+}
+
+private struct InboxReplyRequest: Encodable {
+    let text: String
+    let confirmed: Bool
 }
 
 private struct CreateReminderRequest: Encodable {
@@ -846,22 +1391,35 @@ actor SpriteClient {
         return res.notes ?? []
     }
 
-    func putMemory(key: String, value: String, tags: [String], isPrivate: Bool) async throws {
+    @discardableResult
+    func putMemory(
+        key: String,
+        value: String,
+        tags: [String] = [],
+        kind: String = "note",
+        isPrivate: Bool = false
+    ) async throws -> MutationCheckpointResponse {
         if isPrivate {
             throw SpriteClientError.privateNoteRejected
         }
-        let _: EmptyJSONResponse = try await request(
+        let cleanKind = kind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return try await request(
             path: "/v1/memory",
             method: "PUT",
-            body: PutMemoryRequest(key: key, value: value, tags: tags, isPrivate: false)
+            body: PutMemoryRequest(
+                key: key,
+                value: value,
+                tags: tags,
+                kind: cleanKind.isEmpty ? "note" : cleanKind,
+                isPrivate: false
+            )
         )
     }
 
     func listReminders(status: String? = nil) async throws -> [SpriteReminder] {
         let path: String
-        if let status, !status.isEmpty,
-           let encoded = status.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
-        {
+        if let status, !status.isEmpty {
+            let encoded = Self.encodeQueryValue(status)
             path = "/v1/reminders?status=\(encoded)"
         } else {
             path = "/v1/reminders"
@@ -870,18 +1428,19 @@ actor SpriteClient {
         return res.reminders ?? []
     }
 
+    @discardableResult
     func createReminder(
         title: String,
-        body: String,
+        body: String = "",
         dueAt: Date,
         repeatRule: String = "none"
-    ) async throws {
+    ) async throws -> CreatedReminderResponse {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         let dueISO = formatter.string(from: dueAt)
         let normalizedRepeat = repeatRule.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        let _: EmptyJSONResponse = try await request(
+        return try await request(
             path: "/v1/reminders",
             method: "POST",
             body: CreateReminderRequest(
@@ -890,6 +1449,33 @@ actor SpriteClient {
                 dueAt: dueISO,
                 repeatRule: normalizedRepeat.isEmpty ? "none" : normalizedRepeat
             )
+        )
+    }
+
+    func listReminderRuns(limit: Int = 30) async throws -> [ReminderRun] {
+        let clamped = max(1, min(limit, 100))
+        let res: ReminderRunsListResponse = try await request(
+            path: "/v1/reminders/runs?limit=\(clamped)",
+            method: "GET"
+        )
+        return res.runs ?? []
+    }
+
+    func listReminderRuns(reminderID: String) async throws -> [ReminderRun] {
+        let encoded = Self.encodePathSegment(reminderID)
+        let res: ReminderRunsListResponse = try await request(
+            path: "/v1/reminders/\(encoded)/runs",
+            method: "GET"
+        )
+        return res.runs ?? []
+    }
+
+    @discardableResult
+    func cancelReminder(id: String) async throws -> MutationCheckpointResponse {
+        let encoded = Self.encodePathSegment(id)
+        return try await request(
+            path: "/v1/reminders/\(encoded)/cancel",
+            method: "POST"
         )
     }
 
@@ -1024,6 +1610,244 @@ actor SpriteClient {
         )
     }
 
+    // MARK: - Hearth Parity Extras (`docs/API-EXTRAS.md`)
+
+    func listThreads() async throws -> [SpriteThread] {
+        let res: ThreadsListResponse = try await request(path: "/v1/threads", method: "GET")
+        return res.threads ?? []
+    }
+
+    func createThread(title: String? = nil) async throws -> SpriteThread {
+        let cleanTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let res: SingleThreadResponse = try await request(
+            path: "/v1/threads",
+            method: "POST",
+            body: CreateThreadRequest(title: (cleanTitle?.isEmpty == false) ? cleanTitle : nil)
+        )
+        if let thread = res.thread {
+            return thread
+        }
+        return SpriteThread(id: UUID().uuidString, title: cleanTitle ?? "New chat")
+    }
+
+    func updateThread(
+        id: String,
+        title: String? = nil,
+        summary: String? = nil,
+        pinned: Bool? = nil
+    ) async throws -> SpriteThread {
+        let encoded = Self.encodePathSegment(id)
+        let cleanTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let res: SingleThreadResponse = try await request(
+            path: "/v1/threads/\(encoded)",
+            method: "PUT",
+            body: UpdateThreadRequest(
+                title: (cleanTitle?.isEmpty == false) ? cleanTitle : nil,
+                summary: summary,
+                pinned: pinned
+            )
+        )
+        if let thread = res.thread {
+            return thread
+        }
+        return SpriteThread(
+            id: id,
+            title: cleanTitle ?? "Chat",
+            summary: summary ?? "",
+            pinned: pinned ?? false
+        )
+    }
+
+    func deleteThread(id: String) async throws -> DeleteThreadResponse {
+        let encoded = Self.encodePathSegment(id)
+        return try await request(
+            path: "/v1/threads/\(encoded)",
+            method: "DELETE"
+        )
+    }
+
+    func listThreadMessages(threadID: String, limit: Int = 200) async throws -> ThreadMessagesResponse {
+        let encoded = Self.encodePathSegment(threadID)
+        let clampedLimit = min(max(limit, 1), 500)
+        return try await request(
+            path: "/v1/threads/\(encoded)/messages?limit=\(clampedLimit)",
+            method: "GET"
+        )
+    }
+
+    @discardableResult
+    func addThreadMessage(
+        threadID: String,
+        role: String,
+        content: String,
+        meta: SpriteThreadMessageMeta? = nil
+    ) async throws -> SpriteThreadMessage {
+        let encoded = Self.encodePathSegment(threadID)
+        let res: SingleThreadMessageResponse = try await request(
+            path: "/v1/threads/\(encoded)/messages",
+            method: "POST",
+            body: AddThreadMessageRequest(role: role, content: content, meta: meta)
+        )
+        return res.message ?? SpriteThreadMessage(role: role, content: content, meta: meta)
+    }
+
+    func searchThreads(query: String, limit: Int = 30) async throws -> [ThreadSearchResult] {
+        let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanQuery.isEmpty else { return [] }
+        let clampedLimit = min(max(limit, 1), 100)
+        let encodedQ = Self.encodeQueryValue(cleanQuery)
+        let res: ThreadSearchResponse = try await request(
+            path: "/v1/threads/search?q=\(encodedQ)&limit=\(clampedLimit)",
+            method: "GET"
+        )
+        return res.results ?? []
+    }
+
+    @discardableResult
+    func createSkill(
+        title: String,
+        description: String = "",
+        prompt: String
+    ) async throws -> SavedSkillResponse {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanDesc = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await request(
+            path: "/v1/skills",
+            method: "POST",
+            body: UpsertSkillRequest(
+                title: cleanTitle,
+                name: cleanTitle,
+                description: cleanDesc,
+                prompt: cleanPrompt,
+                markdown: cleanPrompt
+            )
+        )
+    }
+
+    @discardableResult
+    func updateSkill(
+        id: String,
+        title: String,
+        description: String = "",
+        prompt: String
+    ) async throws -> SavedSkillResponse {
+        let encoded = Self.encodePathSegment(id)
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanDesc = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await request(
+            path: "/v1/skills/\(encoded)",
+            method: "PUT",
+            body: UpsertSkillRequest(
+                title: cleanTitle,
+                name: cleanTitle,
+                description: cleanDesc,
+                prompt: cleanPrompt,
+                markdown: cleanPrompt
+            )
+        )
+    }
+
+    @discardableResult
+    func deleteSkill(id: String) async throws -> MutationCheckpointResponse {
+        let encoded = Self.encodePathSegment(id)
+        return try await request(
+            path: "/v1/skills/\(encoded)",
+            method: "DELETE"
+        )
+    }
+
+    func listGoals() async throws -> [HearthGoal] {
+        let res: GoalsListResponse = try await request(path: "/v1/goals", method: "GET")
+        return res.goals ?? []
+    }
+
+    @discardableResult
+    func createGoal(
+        title: String,
+        targetDate: String? = nil,
+        progress: Int = 0,
+        notes: String = ""
+    ) async throws -> SavedGoalResponse {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTarget = targetDate?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await request(
+            path: "/v1/goals",
+            method: "POST",
+            body: UpsertGoalRequest(
+                title: cleanTitle,
+                targetDate: (cleanTarget?.isEmpty == false) ? cleanTarget : nil,
+                progress: min(max(progress, 0), 100),
+                notes: cleanNotes,
+                done: nil
+            )
+        )
+    }
+
+    @discardableResult
+    func updateGoal(
+        id: String,
+        title: String? = nil,
+        targetDate: String? = nil,
+        progress: Int? = nil,
+        notes: String? = nil,
+        done: Bool? = nil
+    ) async throws -> SavedGoalResponse {
+        let encoded = Self.encodePathSegment(id)
+        let cleanTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTarget = targetDate?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await request(
+            path: "/v1/goals/\(encoded)",
+            method: "PUT",
+            body: UpsertGoalRequest(
+                title: (cleanTitle?.isEmpty == false) ? cleanTitle : nil,
+                targetDate: (cleanTarget?.isEmpty == false) ? cleanTarget : nil,
+                progress: progress.map { min(max($0, 0), 100) },
+                notes: notes,
+                done: done
+            )
+        )
+    }
+
+    @discardableResult
+    func deleteGoal(id: String) async throws -> MutationCheckpointResponse {
+        let encoded = Self.encodePathSegment(id)
+        return try await request(
+            path: "/v1/goals/\(encoded)",
+            method: "DELETE"
+        )
+    }
+
+    func feed(topics: [String]) async throws -> [FeedSection] {
+        let normalizedTopics = Array(
+            topics
+                .map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120)) }
+                .filter { !$0.isEmpty }
+                .prefix(4)
+        )
+        guard !normalizedTopics.isEmpty else { return [] }
+        let res: FeedResponse = try await request(
+            path: "/v1/feed",
+            method: "POST",
+            body: FeedRequest(topics: normalizedTopics)
+        )
+        return res.sections ?? []
+    }
+
+    /// Sends a reply to an Inbox message via `POST /v1/inbox/{message_id}/reply`.
+    /// Only an explicit user tap on Send may pass `confirmed: true`.
+    func replyInboxMessage(id: String, text: String, confirmed: Bool) async throws -> InboxReplyResponse {
+        let encoded = Self.encodePathSegment(id)
+        let cleanText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await request(
+            path: "/v1/inbox/\(encoded)/reply",
+            method: "POST",
+            body: InboxReplyRequest(text: cleanText, confirmed: confirmed)
+        )
+    }
+
     // MARK: - HTTP Plumbing
 
     private func request<Response: Decodable>(
@@ -1123,6 +1947,12 @@ actor SpriteClient {
     private static func encodePathSegment(_ raw: String) -> String {
         var allowed = CharacterSet.urlPathAllowed
         allowed.remove(charactersIn: "/")
+        return raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? raw
+    }
+
+    private static func encodeQueryValue(_ raw: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?#/ ")
         return raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? raw
     }
 

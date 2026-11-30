@@ -59,11 +59,20 @@ struct RootTabView: View {
     @Bindable var viewModel: HearthViewModel
     @State private var selectedDestination: HearthDestination = .home
     @State private var drawerState = HearthDrawerState()
+    @State private var renamingThread: ChatThreadItem?
+    @State private var renameThreadText: String = ""
 
     private var alertBinding: Binding<Bool> {
         Binding(
             get: { viewModel.alertMessage != nil },
             set: { if !$0 { viewModel.alertMessage = nil } }
+        )
+    }
+
+    private var renameAlertBinding: Binding<Bool> {
+        Binding(
+            get: { renamingThread != nil },
+            set: { if !$0 { renamingThread = nil } }
         )
     }
 
@@ -101,7 +110,20 @@ struct RootTabView: View {
                     .transition(.move(edge: .leading))
                     .zIndex(2)
             }
+
+            if selectedDestination != .chat, let banner = viewModel.toastBanner {
+                VStack {
+                    Spacer()
+                    globalUndoToast(banner)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 16)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .zIndex(3)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .animation(.easeOut(duration: 0.18), value: viewModel.toastBanner?.id)
         .tint(EmberTheme.accent)
         .task {
             drawerState.currentTitle = selectedDestination.title
@@ -124,6 +146,23 @@ struct RootTabView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(viewModel.alertMessage ?? "")
+        }
+        .alert("Rename chat", isPresented: renameAlertBinding) {
+            TextField("Chat title", text: $renameThreadText)
+            Button("Cancel", role: .cancel) {
+                renamingThread = nil
+            }
+            Button("Save") {
+                if let target = renamingThread {
+                    let updatedTitle = renameThreadText
+                    renamingThread = nil
+                    Task {
+                        await viewModel.renameThread(target, newTitle: updatedTitle)
+                    }
+                }
+            }
+        } message: {
+            Text("Enter a new title for this conversation.")
         }
     }
 
@@ -185,11 +224,10 @@ struct RootTabView: View {
             SkillsView(
                 viewModel: viewModel,
                 onRunSkill: { prompt in
-                    let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty {
-                        viewModel.draftPrompt = prompt
-                    }
                     selectDestination(.chat)
+                    Task {
+                        await viewModel.startNewChatThread(prefill: prompt)
+                    }
                 }
             )
 
@@ -244,6 +282,47 @@ struct RootTabView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(visibleDestinations) { destination in
                         drawerRow(for: destination)
+                    }
+
+                    // Chats section below the 8 nav items and above Settings
+                    Rectangle()
+                        .fill(EmberTheme.border)
+                        .frame(height: 1)
+                        .padding(.vertical, 8)
+
+                    HStack {
+                        Text("Chats")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(EmberTheme.muted)
+                            .textCase(.uppercase)
+
+                        Spacer(minLength: 4)
+
+                        Button {
+                            selectDestination(.chat, closeMenu: true)
+                            Task {
+                                await viewModel.startNewChatThread()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 11, weight: .bold))
+                                Text("New chat")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(EmberTheme.accent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(EmberTheme.accentLight, in: RoundedRectangle(cornerRadius: 6))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("New chat")
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 2)
+
+                    ForEach(viewModel.drawerThreads) { threadItem in
+                        threadDrawerRow(threadItem)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -318,6 +397,135 @@ struct RootTabView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func threadDrawerRow(_ item: ChatThreadItem) -> some View {
+        let isActive = selectedDestination == .chat && viewModel.isThreadSelected(item)
+        let iconName = item.isMain
+            ? "bubble.left.and.bubble.right"
+            : (item.pinned ? "pin.fill" : "bubble.left")
+
+        let rowButton = Button {
+            selectDestination(.chat, closeMenu: true)
+            Task {
+                await viewModel.selectThread(item)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: iconName)
+                    .font(.system(size: 13.5, weight: isActive ? .semibold : .regular))
+                    .foregroundStyle(isActive ? EmberTheme.accent : EmberTheme.muted)
+                    .frame(width: 20)
+
+                Text(item.title)
+                    .font(.system(size: 14, weight: isActive ? .semibold : .regular))
+                    .foregroundStyle(isActive ? EmberTheme.selectionText : EmberTheme.text)
+                    .lineLimit(1)
+
+                Spacer(minLength: 0)
+
+                if item.pinned && !item.isMain {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(EmberTheme.accent)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(minHeight: 38)
+            .background(
+                isActive ? EmberTheme.navActive : Color.clear,
+                in: RoundedRectangle(cornerRadius: 9)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 9))
+        }
+        .buttonStyle(.plain)
+
+        if item.isMain {
+            rowButton
+        } else {
+            rowButton
+                .contextMenu {
+                    Button {
+                        renameThreadText = item.title
+                        renamingThread = item
+                    } label: {
+                        Label("Rename", systemImage: "pencil")
+                    }
+
+                    Button {
+                        Task {
+                            await viewModel.togglePinThread(item)
+                        }
+                    } label: {
+                        Label(
+                            item.pinned ? "Unpin" : "Pin",
+                            systemImage: item.pinned ? "pin.slash" : "pin"
+                        )
+                    }
+
+                    Divider()
+
+                    Button(role: .destructive) {
+                        Task {
+                            await viewModel.deleteThread(item)
+                        }
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private func globalUndoToast(_ banner: UndoToastBanner) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.uturn.backward.circle.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(EmberTheme.accent)
+
+            Text(banner.message)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(EmberTheme.text)
+                .lineLimit(2)
+
+            Spacer(minLength: 4)
+
+            if banner.undoCheckpointID != nil {
+                Button {
+                    Task { await viewModel.undoToastAction(banner) }
+                } label: {
+                    Text("Undo")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(EmberTheme.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(EmberTheme.accentLight, in: RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                viewModel.dismissToast(id: banner.id)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(EmberTheme.muted)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss notification")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(EmberTheme.paper, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(EmberTheme.controlBorder, lineWidth: 1)
+        )
+        .shadow(color: EmberTheme.composerShadow, radius: 6, x: 0, y: 2)
     }
 
     // MARK: - Navigation & Drawer Actions

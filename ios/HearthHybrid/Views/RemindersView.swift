@@ -21,8 +21,8 @@ private enum ReminderRepeatOption: String, CaseIterable, Identifiable {
     }
 }
 
-/// Scheduled reminders synced through the Sprite API, with strictly on-device prep summaries,
-/// styled with Hearth's paper cards, 1pt borders, and plum controls.
+/// Scheduled reminders synced through the Sprite API, with Cancel for scheduled items,
+/// History `DisclosureGroup` for fired runs, `.searchable` filtering, and strictly on-device prep summaries.
 struct RemindersView: View {
     @Bindable var viewModel: HearthViewModel
 
@@ -31,6 +31,8 @@ struct RemindersView: View {
     @State private var dueDate: Date = Date().addingTimeInterval(3600)
     @State private var repeatSelection: ReminderRepeatOption = .none
     @State private var isScheduling: Bool = false
+    @State private var searchQuery: String = ""
+    @State private var isHistoryExpanded: Bool = false
 
     private var showingPrepSheet: Binding<Bool> {
         Binding(
@@ -50,6 +52,28 @@ struct RemindersView: View {
             && !titleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var filteredReminders: [SpriteReminder] {
+        HearthHelpers.filterItems(viewModel.reminders, query: searchQuery) { reminder in
+            [
+                reminder.title,
+                reminder.body,
+                reminder.status,
+                HearthHelpers.formatRepeatLabel(reminder.repeatRule),
+            ]
+        }
+    }
+
+    private var filteredRuns: [ReminderRun] {
+        HearthHelpers.filterItems(viewModel.reminderRuns, query: searchQuery) { run in
+            [
+                run.title,
+                run.channel,
+                run.firedAt,
+                run.delivered ? "delivered" : "pending",
+            ]
+        }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -58,8 +82,10 @@ struct RemindersView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         sectionIntro
+                        searchFilterField
                         scheduleCard
                         remindersSection
+                        historySection
                     }
                     .padding(16)
                 }
@@ -70,7 +96,18 @@ struct RemindersView: View {
             }
             .background(EmberTheme.canvas)
             .navigationTitle("Reminders")
+            .searchable(text: $searchQuery, prompt: "Search reminders")
             .toolbar(.hidden, for: .navigationBar)
+            .task {
+                if viewModel.reminderRuns.isEmpty && viewModel.isOnline {
+                    await viewModel.refreshReminderRunsQuietly()
+                }
+            }
+            .onChange(of: isHistoryExpanded) { _, expanded in
+                if expanded && viewModel.reminderRuns.isEmpty && viewModel.isOnline {
+                    Task { await viewModel.refreshReminderRunsQuietly() }
+                }
+            }
             .sheet(isPresented: showingPrepSheet) {
                 prepSheet
                     .presentationDetents([.medium])
@@ -78,7 +115,7 @@ struct RemindersView: View {
         }
     }
 
-    // MARK: - Header & Section Intro
+    // MARK: - Header & Search
 
     private var sectionIntro: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -114,6 +151,40 @@ struct RemindersView: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    private var searchFilterField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(EmberTheme.muted)
+
+            TextField("Search reminders…", text: $searchQuery)
+                .font(.subheadline)
+                .foregroundStyle(EmberTheme.text)
+                .tint(EmberTheme.accent)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+
+            if !searchQuery.isEmpty {
+                Button {
+                    searchQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(EmberTheme.muted)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear reminder search")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(EmberTheme.fieldSurface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(EmberTheme.fieldBorder, lineWidth: 1)
+        )
     }
 
     // MARK: - Schedule Reminder Card
@@ -218,7 +289,7 @@ struct RemindersView: View {
 
     private var remindersSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Scheduled (\(viewModel.reminders.count))")
+            Text("Scheduled (\(filteredReminders.count))")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(EmberTheme.text)
 
@@ -254,8 +325,25 @@ struct RemindersView: View {
                     RoundedRectangle(cornerRadius: 12)
                         .stroke(EmberTheme.border, lineWidth: 1)
                 )
+            } else if filteredReminders.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(EmberTheme.muted)
+                    Text("No reminders match \"\(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines))\".")
+                        .font(.subheadline)
+                        .foregroundStyle(EmberTheme.muted)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity)
+                .background(EmberTheme.paper, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(EmberTheme.border, lineWidth: 1)
+                )
             } else {
-                ForEach(viewModel.reminders) { reminder in
+                ForEach(filteredReminders) { reminder in
                     reminderCard(reminder)
                 }
             }
@@ -265,6 +353,9 @@ struct RemindersView: View {
     @ViewBuilder
     private func reminderCard(_ reminder: SpriteReminder) -> some View {
         let repeatLabel = HearthHelpers.formatRepeatLabel(reminder.repeatRule)
+        let normalizedStatus = reminder.status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let isScheduled = normalizedStatus == "scheduled"
+        let isCancelling = viewModel.cancellingReminderIDs.contains(reminder.id)
 
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -292,7 +383,7 @@ struct RemindersView: View {
 
                 RouteBadgeView(
                     label: reminder.status.capitalized,
-                    style: reminder.status == "cancelled" ? .offlineFallback : .onDevice
+                    style: normalizedStatus == "cancelled" ? .offlineFallback : .onDevice
                 )
             }
 
@@ -302,12 +393,41 @@ struct RemindersView: View {
                     .foregroundStyle(EmberTheme.secondaryText)
             }
 
-            HStack {
+            HStack(spacing: 8) {
                 Text("Due: \(formatISODate(reminder.dueAt))")
                     .font(.caption)
                     .foregroundStyle(EmberTheme.muted)
 
-                Spacer()
+                Spacer(minLength: 4)
+
+                if isScheduled {
+                    Button(role: .destructive) {
+                        Task { await viewModel.cancelReminder(reminder) }
+                    } label: {
+                        HStack(spacing: 4) {
+                            if isCancelling {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .tint(EmberTheme.errorFG)
+                            } else {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .bold))
+                            }
+                            Text(isCancelling ? "Cancelling…" : "Cancel")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(EmberTheme.errorFG)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(EmberTheme.errorBG, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(EmberTheme.errorBorder, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isCancelling)
+                }
 
                 Button {
                     Task { await viewModel.prepareReminderOnDevice(reminder) }
@@ -339,6 +459,92 @@ struct RemindersView: View {
                 .stroke(EmberTheme.border, lineWidth: 1)
         )
     }
+
+    // MARK: - History DisclosureGroup (Runs)
+
+    private var historySection: some View {
+        DisclosureGroup(isExpanded: $isHistoryExpanded) {
+            VStack(alignment: .leading, spacing: 10) {
+                if viewModel.isLoadingReminderRuns && viewModel.reminderRuns.isEmpty {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(EmberTheme.accent)
+                        Text("Loading reminder run history…")
+                            .font(.caption)
+                            .foregroundStyle(EmberTheme.muted)
+                    }
+                    .padding(.top, 8)
+                } else if viewModel.reminderRuns.isEmpty {
+                    Text("No reminder runs recorded yet.")
+                        .font(.subheadline)
+                        .foregroundStyle(EmberTheme.muted)
+                        .padding(.top, 8)
+                } else if filteredRuns.isEmpty {
+                    Text("No reminder runs match \"\(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines))\".")
+                        .font(.subheadline)
+                        .foregroundStyle(EmberTheme.muted)
+                        .padding(.top, 8)
+                } else {
+                    ForEach(filteredRuns) { run in
+                        reminderRunRow(run)
+                    }
+                }
+            }
+            .padding(.top, 8)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(EmberTheme.accent)
+                Text("History (\(filteredRuns.count))")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(EmberTheme.text)
+                Spacer(minLength: 0)
+            }
+        }
+        .tint(EmberTheme.accent)
+        .padding(16)
+        .background(EmberTheme.paper, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(EmberTheme.border, lineWidth: 1)
+        )
+    }
+
+    @ViewBuilder
+    private func reminderRunRow(_ run: ReminderRun) -> some View {
+        let firedText = run.firedAt.isEmpty ? "Unknown time" : formatISODate(run.firedAt)
+        let channelText = run.channel.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(run.title.isEmpty ? "Reminder" : run.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(EmberTheme.text)
+
+                Text(channelText.isEmpty ? "Fired: \(firedText)" : "Fired: \(firedText) · \(channelText)")
+                    .font(.caption)
+                    .foregroundStyle(EmberTheme.muted)
+            }
+
+            Spacer(minLength: 4)
+
+            RouteBadgeView(
+                label: run.delivered ? "Delivered" : "Pending",
+                style: run.delivered ? .onDevice : .offlineFallback,
+                compact: true
+            )
+        }
+        .padding(12)
+        .background(EmberTheme.panelMuted, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(EmberTheme.border, lineWidth: 1)
+        )
+    }
+
+    // MARK: - On-Device Prep Sheet
 
     private var prepSheet: some View {
         NavigationStack {
