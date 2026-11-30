@@ -1,14 +1,55 @@
+import Observation
 import SwiftUI
 import UIKit
 
+/// Shared observable drawer controller injected from `RootTabView` so every screen's `HearthTopBar`
+/// can open the Hearth navigation drawer without altering individual screen signatures.
+@Observable
+@MainActor
+final class HearthDrawerState {
+    var isOpen: Bool = false
+    var currentTitle: String? = "Home"
+
+    func open() {
+        withAnimation(.easeOut(duration: 0.22)) {
+            isOpen = true
+        }
+    }
+
+    func close() {
+        withAnimation(.easeOut(duration: 0.22)) {
+            isOpen = false
+        }
+    }
+}
+
 /// Shared Hearth top navigation bar matching `HearthRootScreen.kt` and `h1.png` / `h2.png`:
-/// view title on the leading side and Apple Intelligence + Online status chips on the trailing side.
+/// leading menu button + view title, and Apple Intelligence + Online status chips on the trailing side.
 struct HearthTopBar: View {
     let title: String
     @Bindable var viewModel: HearthViewModel
     var onBack: (() -> Void)? = nil
+    var onOpenMenu: (() -> Void)? = nil
     @Environment(\.openURL) private var openURL
+    @Environment(HearthDrawerState.self) private var drawerState: HearthDrawerState?
     @State private var showAvailabilityPopover: Bool = false
+
+    private var resolvedOpenMenu: (() -> Void)? {
+        if let onOpenMenu {
+            return onOpenMenu
+        }
+        if let drawerState {
+            return { drawerState.open() }
+        }
+        return nil
+    }
+
+    private var displayTitle: String {
+        if onBack == nil, let currentTitle = drawerState?.currentTitle {
+            return currentTitle
+        }
+        return title
+    }
 
     private var onDeviceShortLabel: String {
         switch viewModel.onDeviceAvailability {
@@ -37,8 +78,10 @@ struct HearthTopBar: View {
     }
 
     var body: some View {
+        let openMenu = resolvedOpenMenu
+
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 if let onBack {
                     Button(action: onBack) {
                         HStack(spacing: 4) {
@@ -55,7 +98,19 @@ struct HearthTopBar: View {
                     .layoutPriority(1)
                     .accessibilityLabel("Back from \(title)")
                 } else {
-                    Text(title)
+                    if let openMenu {
+                        Button(action: openMenu) {
+                            Image(systemName: "line.3.horizontal")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(EmberTheme.accent)
+                                .frame(width: 36, height: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Open menu")
+                    }
+
+                    Text(displayTitle)
                         .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(EmberTheme.text)
                         .lineLimit(1)
@@ -98,7 +153,8 @@ struct HearthTopBar: View {
                 }
             }
             .frame(minHeight: 36)
-            .padding(.horizontal, 16)
+            .padding(.leading, onBack == nil && openMenu != nil ? 8 : 16)
+            .padding(.trailing, 16)
             .padding(.vertical, 8)
             .background(EmberTheme.paper)
 
