@@ -122,8 +122,10 @@ After editing the shared JSON vectors, run `android/scripts/sync-shared-vectors.
 - Synced data is one shared demo workspace per Sprite instance. Device bearer tokens identify registered clients. Per-user workspace isolation and server-side App Check verification are still TODO. Use synthetic data for shared demos.
 - Reminder scheduling is implemented. Real push delivery through `FcmV1Pusher` is a stub, and clients do not register push tokens. Routing token counts are estimates.
 
-## Existing Hearth work
+## Project origins
 
-Hearth Hybrid builds on code and design from Frank Zhu's earlier **Hearth** assistant. It carries forward Ember, Hearth-style UI patterns, and the ideas behind memory, reminders and checkpoint undo. The project was significantly updated after the #BuildHybridAI submission period opened on November 11, 2026. Work during the period includes the Firebase AI Logic hybrid integration across all three clients, shared routing and test vectors, deterministic on-device redaction and restoration, visible routing explanations and the stdlib Sprite API.
+The original [Hearth](https://github.com/Xuefeng-Zhu/Hearth) started on November 24, 2026 for Fly.io Hacksgiving. Hearth Hybrid started in a separate repository on November 27, 2026 for #BuildHybridAI. Both projects were built during the #BuildHybridAI submission period, which opened on November 11.
+
+Hearth Hybrid carries forward Ember’s mascot implementation, Hearth’s visual styling, and the ideas behind memory, reminders, and timeline undo. Work built for Hearth Hybrid includes the Firebase AI Logic integrations across all three clients, the shared routing policy and test vectors, on-device redaction and placeholder restoration, per-reply routing explanations, and the Python/SQLite sync API.
 
 [Demo script](docs/DEMO-SCRIPT.md) · [Devpost write-up](docs/DEVPOST.md) · [Apache License 2.0](LICENSE)
