@@ -1,12 +1,15 @@
 import Foundation
+import Helpers
 import SwiftUI
 
 /// Hearth Home dashboard screen matching `HomeScreen.kt`, `h1.png`, and `morning.png`:
 /// nav title "Home", status chips top-right, large serif date heading, and cards for
-/// "Today", "Memory", "Routing", and "Ask Ember" with tab-switching footer links.
+/// "Today", "Weather", "Inbox", "Memory", "Routing", and "Ask Ember" with tab-switching links.
 struct HomeView: View {
     @Bindable var viewModel: HearthViewModel
     let onOpenChat: (String?) -> Void
+    var onOpenInbox: (String?) -> Void = { _ in }
+    var onAskAboutInboxMessage: (InboxMessageSummary) -> Void = { _ in }
     let onOpenReminders: () -> Void
     let onOpenMemory: () -> Void
     let onOpenTimeline: () -> Void
@@ -86,6 +89,8 @@ struct HomeView: View {
                             .padding(.bottom, 4)
 
                         todayCard
+                        weatherCard
+                        inboxCard
                         memoryCard
                         routingCard
                         askEmberCard
@@ -154,6 +159,8 @@ struct HomeView: View {
                     } else {
                         VStack(alignment: .leading, spacing: 7) {
                             ForEach(Array(viewModel.reminders.prefix(4))) { reminder in
+                                let repeatLabel = HearthHelpers.formatRepeatLabel(reminder.repeatRule)
+
                                 Button(action: onOpenReminders) {
                                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                                         Text(Self.formatReminderTime(reminder.dueAt))
@@ -167,6 +174,12 @@ struct HomeView: View {
                                             .multilineTextAlignment(.leading)
 
                                         Spacer(minLength: 0)
+
+                                        if !repeatLabel.isEmpty {
+                                            Text(repeatLabel)
+                                                .font(.caption2.weight(.medium))
+                                                .foregroundStyle(EmberTheme.accent)
+                                        }
                                     }
                                     .padding(.vertical, 2)
                                     .contentShape(Rectangle())
@@ -180,7 +193,261 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - 2. Memory Card
+    // MARK: - 2. Weather Card (default Redmond 47.68, -122.15)
+
+    private var weatherCard: some View {
+        let currentCode = viewModel.weather?.current?.weatherCode
+        let weatherSymbol = HearthHelpers.wmoCodeToSymbolName(currentCode)
+        let rawLocation = viewModel.weatherLocationLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedLocation = rawLocation.isEmpty ? HearthHelpers.defaultWeatherLabel : rawLocation
+
+        return HearthHomeCard(
+            systemImage: weatherSymbol,
+            title: "Weather",
+            primaryFooterLabel: "Refresh forecast",
+            onPrimaryFooterClick: {
+                Task { await viewModel.refreshWeather() }
+            },
+            secondaryFooterLabel: "Ask about this",
+            onSecondaryFooterClick: {
+                onOpenChat("What should we wear and plan around today's weather?")
+            },
+            onRefreshClick: {
+                Task { await viewModel.refreshWeather() }
+            }
+        ) {
+            if !viewModel.isOnline && viewModel.weather == nil {
+                Text("Connect Sprite backend to load local weather.")
+                    .font(.subheadline)
+                    .foregroundStyle(EmberTheme.muted)
+            } else if viewModel.isLoadingWeather && viewModel.weather == nil {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(EmberTheme.accent)
+                    Text("Checking local forecast…")
+                        .font(.subheadline)
+                        .foregroundStyle(EmberTheme.muted)
+                }
+            } else if let error = viewModel.weatherError, viewModel.weather == nil {
+                Text(error)
+                    .font(.subheadline)
+                    .foregroundStyle(EmberTheme.muted)
+            } else if let weather = viewModel.weather, let current = weather.current {
+                let tempText = current.temperature.map { "\(Int($0.rounded()))\(weather.tempUnit)" } ?? "—"
+                let condText = HearthHelpers.wmoCodeToText(current.weatherCode)
+                let windText = current.windSpeed.map { "Wind \(Int($0.rounded())) \(weather.windUnit)" }
+                let forecastDays = Array(weather.daily.prefix(3))
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(resolvedLocation)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(EmberTheme.muted)
+
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tempText)
+                                .font(.system(size: 32, weight: .semibold, design: .serif).monospacedDigit())
+                                .tracking(-0.8)
+                                .foregroundStyle(EmberTheme.text)
+
+                            Text(condText)
+                                .font(.subheadline)
+                                .foregroundStyle(EmberTheme.secondaryText)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        VStack(alignment: .trailing, spacing: 3) {
+                            HStack(spacing: 5) {
+                                Image(systemName: weatherSymbol)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(EmberTheme.accent)
+                                Text(condText)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(EmberTheme.text)
+                            }
+
+                            if let windText, !windText.isEmpty {
+                                Text(windText)
+                                    .font(.caption2)
+                                    .foregroundStyle(EmberTheme.muted)
+                            }
+                        }
+                    }
+
+                    if !forecastDays.isEmpty {
+                        VStack(spacing: 0) {
+                            ForEach(Array(forecastDays.enumerated()), id: \.element.id) { idx, day in
+                                if idx > 0 {
+                                    Rectangle()
+                                        .fill(EmberTheme.border)
+                                        .frame(height: 1)
+                                }
+
+                                let dayLabel = Self.formatForecastDayLabel(day.date, index: idx)
+                                let dayCondition = HearthHelpers.wmoCodeToText(day.weatherCode)
+                                let hiLo: String = {
+                                    guard let hi = day.tempMax, let lo = day.tempMin else { return "" }
+                                    return "\(Int(hi.rounded()))° / \(Int(lo.rounded()))°"
+                                }()
+
+                                HStack(spacing: 8) {
+                                    Text(dayLabel)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(EmberTheme.muted)
+                                        .frame(width: 56, alignment: .leading)
+
+                                    Text(dayCondition)
+                                        .font(.subheadline)
+                                        .foregroundStyle(EmberTheme.secondaryText)
+                                        .lineLimit(1)
+
+                                    Spacer(minLength: 4)
+
+                                    if !hiLo.isEmpty {
+                                        Text(hiLo)
+                                            .font(.caption.weight(.semibold).monospacedDigit())
+                                            .foregroundStyle(EmberTheme.text)
+                                    }
+                                }
+                                .padding(.vertical, 6)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text("Weather forecast unavailable right now.")
+                    .font(.subheadline)
+                    .foregroundStyle(EmberTheme.muted)
+            }
+        }
+    }
+
+    // MARK: - 3. Inbox Card (latest 3, tap -> Inbox tab)
+
+    private var inboxCard: some View {
+        HearthHomeCard(
+            systemImage: "tray",
+            title: "Inbox",
+            primaryFooterLabel: "Open Inbox",
+            onPrimaryFooterClick: { onOpenInbox(nil) },
+            secondaryFooterLabel: "Ask about this",
+            onSecondaryFooterClick: {
+                if let latest = viewModel.inboxMessages.first {
+                    onAskAboutInboxMessage(latest)
+                } else {
+                    onOpenInbox(nil)
+                }
+            },
+            onRefreshClick: {
+                Task { await viewModel.refreshInbox() }
+            }
+        ) {
+            if !viewModel.isOnline && viewModel.inboxMessages.isEmpty {
+                Button {
+                    onOpenInbox(nil)
+                } label: {
+                    Text("Connect Sprite backend to check household mail.")
+                        .font(.subheadline)
+                        .foregroundStyle(EmberTheme.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else if viewModel.inboxDisabled {
+                Button {
+                    onOpenInbox(nil)
+                } label: {
+                    Text("Email is turned off on this server")
+                        .font(.subheadline)
+                        .foregroundStyle(EmberTheme.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else if viewModel.isLoadingInbox && viewModel.inboxMessages.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(EmberTheme.accent)
+                    Text("Checking household inbox…")
+                        .font(.subheadline)
+                        .foregroundStyle(EmberTheme.muted)
+                }
+            } else if let error = viewModel.inboxError, viewModel.inboxMessages.isEmpty {
+                Button {
+                    onOpenInbox(nil)
+                } label: {
+                    Text(error)
+                        .font(.subheadline)
+                        .foregroundStyle(EmberTheme.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else if viewModel.inboxMessages.isEmpty {
+                Button {
+                    onOpenInbox(nil)
+                } label: {
+                    Text("Inbox is calm — no messages yet.")
+                        .font(.subheadline)
+                        .foregroundStyle(EmberTheme.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        onOpenInbox(nil)
+                    } label: {
+                        HearthMetricRow(
+                            value: "\(viewModel.inboxMessages.count)",
+                            unit: viewModel.inboxMessages.count == 1 ? "message" : "messages"
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        ForEach(Array(viewModel.inboxMessages.prefix(3))) { message in
+                            let sender = HearthHelpers.formatSenderName(message.from)
+                            let rawSubject = message.subject.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let subject = rawSubject.isEmpty ? "(No subject)" : rawSubject
+                            let relTime = HearthHelpers.formatRelativeTime(message.timestamp)
+                            let timeLabel = relTime.isEmpty ? "Mail" : relTime
+
+                            Button {
+                                onOpenInbox(message.id)
+                            } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(timeLabel)
+                                        .font(.caption)
+                                        .foregroundStyle(EmberTheme.muted)
+
+                                    Text("\(sender): \(subject)")
+                                        .font(.subheadline)
+                                        .foregroundStyle(EmberTheme.text)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.vertical, 3)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 4. Memory Card
 
     private var memoryCard: some View {
         let allNotes = viewModel.allHouseholdNotes
@@ -257,7 +524,7 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - 3. Routing Card
+    // MARK: - 5. Routing Card
 
     private var routingCard: some View {
         let status = onDeviceStatusSummary
@@ -265,7 +532,7 @@ struct HomeView: View {
         return HearthHomeCard(
             systemImage: "arrow.triangle.branch",
             title: "Routing",
-            primaryFooterLabel: "Open Timeline",
+            primaryFooterLabel: "Open Activity",
             onPrimaryFooterClick: onOpenTimeline,
             secondaryFooterLabel: "Ask about this",
             onSecondaryFooterClick: {
@@ -343,7 +610,7 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - 4. Ask Ember Shortcut Card
+    // MARK: - 6. Ask Ember Shortcut Card
 
     private var askEmberCard: some View {
         HearthHomeCard(
@@ -414,6 +681,23 @@ struct HomeView: View {
     }
 
     // MARK: - Date Formatting
+
+    nonisolated static func formatForecastDayLabel(_ dateString: String, index: Int) -> String {
+        if index == 0 { return "Today" }
+        let trimmed = dateString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.dateFormat = "yyyy-MM-dd"
+        if let date = parser.date(from: trimmed) {
+            let output = DateFormatter()
+            output.locale = .autoupdatingCurrent
+            output.dateFormat = "EEE"
+            return output.string(from: date)
+        }
+        return String(trimmed.prefix(10))
+    }
 
     nonisolated static func formatReminderTime(_ rawISO: String) -> String {
         let trimmed = rawISO.trimmingCharacters(in: .whitespacesAndNewlines)

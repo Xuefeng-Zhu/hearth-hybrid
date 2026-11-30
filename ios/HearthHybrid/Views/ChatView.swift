@@ -1,3 +1,5 @@
+import Foundation
+import Helpers
 import SwiftUI
 import UIKit
 
@@ -8,11 +10,14 @@ private enum FeedbackVote: String, Sendable, Equatable {
 
 /// Hearth Chat screen matching `ChatScreen.kt`, `h2.png`, and `mobile-stop.png`:
 /// top status bar, "Main" thread header with Ember mascot + "Listening"/"Thinking" + search button,
-/// plum right-aligned user bubbles, mascot-paired paper assistant bubbles with subtle route/Why?/latency row,
-/// reply actions toolbar (copy, retry, thumbs up/down, timestamp), horizontal Keep-on-device + suggestion chips,
+/// plum right-aligned user bubbles, mascot-paired paper assistant bubbles, `web_search` citation chips + links,
+/// `EmailDraftCard` confirmation cards, subtle route/Why?/latency row, reply actions toolbar
+/// (copy, retry, thumbs up/down, conditional Save + Undo toast, timestamp), horizontal Keep-on-device + suggestion chips,
 /// and Hearth composer card (disabled paperclip, vertical TextField, disabled mic, plum arrow.up send).
 struct ChatView: View {
     @Bindable var viewModel: HearthViewModel
+    var onOpenArtifacts: (() -> Void)? = nil
+
     @FocusState private var isComposerFocused: Bool
 
     @State private var showSearch: Bool = false
@@ -25,7 +30,11 @@ struct ChatView: View {
     /// displays cleanly until a real user turn or assistant reply exists (matching `ChatScreen.kt`).
     private var conversationMessages: [ChatMessage] {
         viewModel.messages.filter {
-            $0.sender == .user || $0.whyDetails != nil || $0.sender == .error
+            $0.sender == .user
+                || $0.whyDetails != nil
+                || $0.sender == .error
+                || !$0.webSearches.isEmpty
+                || !$0.emailDrafts.isEmpty
         }
     }
 
@@ -71,9 +80,17 @@ struct ChatView: View {
                     transcriptView
                 }
 
+                if let banner = viewModel.toastBanner {
+                    undoToastView(banner)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 4)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
                 chipsStrip
                 composerCard
             }
+            .animation(.easeOut(duration: 0.18), value: viewModel.toastBanner?.id)
             .background(EmberTheme.canvas)
             .navigationTitle("Chat")
             .toolbar(.hidden, for: .navigationBar)
@@ -317,6 +334,7 @@ struct ChatView: View {
         let isCopied = copiedMessageID == message.id
         let vote = votesByMessage[message.id]
         let timestampLabel = formatTimestamp(messageTimestamps[message.id] ?? Date())
+        let maySave = canSaveMessage(message)
 
         HStack(alignment: .top, spacing: 8) {
             EmberMascotView(
@@ -326,7 +344,7 @@ struct ChatView: View {
             .frame(width: 30, height: 30)
             .padding(.top, 2)
 
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 6) {
                 // Paper bubble card with 1pt border
                 Group {
                     if message.sender == .ember {
@@ -347,6 +365,34 @@ struct ChatView: View {
                     RoundedRectangle(cornerRadius: 14)
                         .stroke(cardBorder, lineWidth: 1)
                 )
+
+                // Web search citations under assistant replies that used web_search
+                if !isError, !message.webSearches.isEmpty {
+                    webSearchSection(message.webSearches)
+                }
+
+                // Email draft confirmation cards — only explicit Send calls sendEmailDraft
+                if !isError, !message.emailDrafts.isEmpty {
+                    ForEach(message.emailDrafts) { draft in
+                        EmailDraftCard(
+                            draft: draft,
+                            state: viewModel.emailDraftStates[draft.id] ?? EmailDraftUIState(),
+                            onSend: { to, subject, body in
+                                Task {
+                                    await viewModel.sendEmailDraft(
+                                        draftID: draft.id,
+                                        to: to,
+                                        subject: subject,
+                                        body: body
+                                    )
+                                }
+                            },
+                            onCancel: {
+                                viewModel.cancelEmailDraft(draftID: draft.id)
+                            }
+                        )
+                    }
+                }
 
                 // Subtle route badge + Why? + latency row
                 if message.badge != nil || message.whyDetails != nil {
@@ -392,7 +438,7 @@ struct ChatView: View {
                     .padding(.top, 1)
                 }
 
-                // Actions row under assistant reply (copy, retry, thumbs up/down) + time on right
+                // Actions row under assistant reply (copy, retry, thumbs up/down, conditional Save) + time on right
                 HStack(spacing: 2) {
                     toolbarActionButton(
                         systemImage: isCopied ? "checkmark" : "doc.on.doc",
@@ -440,6 +486,11 @@ struct ChatView: View {
                         votesByMessage[message.id] = (vote == .down) ? nil : .down
                     }
 
+                    if maySave {
+                        saveReplyActionChip(for: message)
+                            .padding(.leading, 4)
+                    }
+
                     Spacer(minLength: 8)
 
                     Text(timestampLabel)
@@ -449,6 +500,219 @@ struct ChatView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Web Search Citations ("Searched the web · exa" + up to 5 Links)
+
+    @ViewBuilder
+    private func webSearchSection(_ searches: [WebSearchResponse]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(searches.enumerated()), id: \.offset) { _, search in
+                let provider = resolvedWebSearchProvider(for: search)
+                let topLinks = safeWebSearchLinks(from: search.results)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("Searched the web · \(provider)")
+                            .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(EmberTheme.badgeCloudBG, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(EmberTheme.badgeCloudBorder, lineWidth: 1)
+                    )
+                    .foregroundStyle(EmberTheme.badgeCloudFG)
+
+                    if !topLinks.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(topLinks.enumerated()), id: \.offset) { _, entry in
+                                let host = HearthHelpers.extractHostLabel(entry.url.absoluteString)
+                                let rawTitle = entry.item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let displayTitle = rawTitle.isEmpty
+                                    ? (host.isEmpty ? entry.url.absoluteString : host)
+                                    : rawTitle
+
+                                Link(destination: entry.url) {
+                                    HStack(spacing: 8) {
+                                        Text(displayTitle)
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(EmberTheme.text)
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+
+                                        Spacer(minLength: 4)
+
+                                        if !host.isEmpty {
+                                            Text(host)
+                                                .font(.caption2)
+                                                .foregroundStyle(EmberTheme.muted)
+                                                .lineLimit(1)
+                                        }
+
+                                        Image(systemName: "arrow.up.right")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(EmberTheme.accent)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(EmberTheme.paper, in: RoundedRectangle(cornerRadius: 9))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 9)
+                                            .stroke(EmberTheme.border, lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func resolvedWebSearchProvider(for search: WebSearchResponse) -> String {
+        if let raw = search.provider?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            return raw
+        }
+        if let fallback = viewModel.toolsStatus?.webSearchProvider?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !fallback.isEmpty
+        {
+            return fallback
+        }
+        return "exa"
+    }
+
+    private func safeWebSearchLinks(from items: [WebSearchItem]) -> [(item: WebSearchItem, url: URL)] {
+        var resolved: [(item: WebSearchItem, url: URL)] = []
+        for item in items {
+            let cleanURL = item.url.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard HearthHelpers.isSafeHttpsURL(cleanURL),
+                  let url = URL(string: cleanURL)
+            else {
+                continue
+            }
+            resolved.append((item, url))
+            if resolved.count >= 5 {
+                break
+            }
+        }
+        return resolved
+    }
+
+    // MARK: - Save Action & Undo Toast
+
+    private func canSaveMessage(_ message: ChatMessage) -> Bool {
+        guard message.sender == .ember, message.canSaveAsArtifact else { return false }
+        if let why = message.whyDetails {
+            return HearthHelpers.canSaveReply(
+                route: why.intendedRoute,
+                actualSideWire: why.actualSide.rawValue,
+                sensitive: why.classifier.sensitive,
+                keepOnDevice: why.ruleID == "user_keep_on_device",
+                ruleID: why.ruleID,
+                text: message.text
+            )
+        }
+        return true
+    }
+
+    @ViewBuilder
+    private func saveReplyActionChip(for message: ChatMessage) -> some View {
+        let isSaving = viewModel.savingReplyIDs.contains(message.id)
+        let isSaved = viewModel.savedReplyIDs.contains(message.id)
+
+        Button {
+            if isSaved {
+                onOpenArtifacts?()
+            } else if !isSaving {
+                Task { await viewModel.saveReplyAsArtifact(message) }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if isSaving {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(EmberTheme.accent)
+                } else {
+                    Image(systemName: isSaved ? "checkmark" : "bookmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(EmberTheme.accent)
+                }
+
+                Text(isSaving ? "Saving…" : (isSaved ? "Saved" : "Save"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(isSaved ? EmberTheme.selectionText : EmberTheme.actionText)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                isSaved ? EmberTheme.accentLight : EmberTheme.paper,
+                in: RoundedRectangle(cornerRadius: 8)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(isSaved ? EmberTheme.focus : EmberTheme.controlBorder, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(isSaving)
+        .accessibilityLabel(isSaved ? "Saved to Artifacts" : "Save reply to Artifacts")
+    }
+
+    @ViewBuilder
+    private func undoToastView(_ banner: UndoToastBanner) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "bookmark.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(EmberTheme.accent)
+
+            Text(banner.message)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(EmberTheme.text)
+                .lineLimit(2)
+
+            Spacer(minLength: 4)
+
+            if banner.undoCheckpointID != nil {
+                Button {
+                    Task { await viewModel.undoToastAction(banner) }
+                } label: {
+                    Text("Undo")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(EmberTheme.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(EmberTheme.accentLight, in: RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                viewModel.dismissToast(id: banner.id)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(EmberTheme.muted)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss notification")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(EmberTheme.paper, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(EmberTheme.controlBorder, lineWidth: 1)
+        )
+        .shadow(color: EmberTheme.composerShadow, radius: 6, x: 0, y: 2)
     }
 
     @ViewBuilder
@@ -708,5 +972,241 @@ struct ChatView: View {
         formatter.locale = .autoupdatingCurrent
         formatter.dateFormat = "h:mm a"
         return formatter.string(from: date)
+    }
+}
+
+// MARK: - Email Draft Confirmation Card
+
+/// Explicit confirmation card for `draft_email` tool turns (`EmailDraftCard`).
+/// Never auto-sends: only tapping Send invokes `HearthViewModel.sendEmailDraft`.
+struct EmailDraftCard: View {
+    let draft: EmailDraft
+    let state: EmailDraftUIState
+    let onSend: (String, String, String) -> Void
+    let onCancel: () -> Void
+
+    @State private var toText: String
+    @State private var subjectText: String
+    @State private var bodyText: String
+
+    init(
+        draft: EmailDraft,
+        state: EmailDraftUIState,
+        onSend: @escaping (String, String, String) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.draft = draft
+        self.state = state
+        self.onSend = onSend
+        self.onCancel = onCancel
+        _toText = State(initialValue: draft.to)
+        _subjectText = State(initialValue: draft.subject)
+        _bodyText = State(initialValue: draft.body)
+    }
+
+    private var inputsEnabled: Bool {
+        state.stage == .pending || state.stage == .failed
+    }
+
+    private var showFooterActions: Bool {
+        state.stage != .sent && state.stage != .cancelled
+    }
+
+    private var stageBadge: (text: String, bg: Color, fg: Color, border: Color) {
+        switch state.stage {
+        case .sent:
+            return ("Sent", EmberTheme.badgeDeviceBG, EmberTheme.badgeDeviceFG, EmberTheme.badgeDeviceBorder)
+        case .cancelled:
+            return ("Cancelled", EmberTheme.badgeOfflineBG, EmberTheme.badgeOfflineFG, EmberTheme.badgeOfflineBorder)
+        case .failed:
+            return ("Failed", EmberTheme.errorBG, EmberTheme.errorFG, EmberTheme.errorBorder)
+        case .sending:
+            return ("Sending…", EmberTheme.badgeCloudBG, EmberTheme.badgeCloudFG, EmberTheme.badgeCloudBorder)
+        case .pending:
+            return ("Confirm to send", EmberTheme.badgeRedactedBG, EmberTheme.badgeRedactedFG, EmberTheme.badgeRedactedBorder)
+        }
+    }
+
+    var body: some View {
+        let badge = stageBadge
+        let fieldBG = inputsEnabled ? EmberTheme.fieldSurface : EmberTheme.panelMuted
+        let fieldBorder = inputsEnabled ? EmberTheme.fieldEdge : EmberTheme.border
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(EmberTheme.accentLight)
+                        .frame(width: 28, height: 28)
+
+                    Image(systemName: "envelope")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(EmberTheme.accent)
+                }
+
+                Text("Email draft")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(EmberTheme.text)
+
+                Spacer(minLength: 6)
+
+                Text(badge.text)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(badge.fg)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3)
+                    .background(badge.bg, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(badge.border, lineWidth: 1)
+                    )
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("To")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EmberTheme.secondaryText)
+
+                TextField("recipient@example.com", text: $toText)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.subheadline)
+                    .foregroundStyle(inputsEnabled ? EmberTheme.text : EmberTheme.secondaryText)
+                    .tint(EmberTheme.accent)
+                    .disabled(!inputsEnabled)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(fieldBG, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(fieldBorder, lineWidth: 1)
+                    )
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Subject")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EmberTheme.secondaryText)
+
+                TextField("Subject", text: $subjectText)
+                    .font(.subheadline)
+                    .foregroundStyle(inputsEnabled ? EmberTheme.text : EmberTheme.secondaryText)
+                    .tint(EmberTheme.accent)
+                    .disabled(!inputsEnabled)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(fieldBG, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(fieldBorder, lineWidth: 1)
+                    )
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Body")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(EmberTheme.secondaryText)
+
+                TextEditor(text: $bodyText)
+                    .font(.subheadline)
+                    .foregroundStyle(inputsEnabled ? EmberTheme.text : EmberTheme.secondaryText)
+                    .tint(EmberTheme.accent)
+                    .scrollContentBackground(.hidden)
+                    .disabled(!inputsEnabled)
+                    .frame(minHeight: 88, maxHeight: 160)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .background(fieldBG, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(fieldBorder, lineWidth: 1)
+                    )
+            }
+
+            if let statusMessage = state.statusMessage?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !statusMessage.isEmpty
+            {
+                let statusBG: Color = state.isError
+                    ? EmberTheme.errorBG
+                    : (state.stage == .sent ? EmberTheme.badgeDeviceBG : EmberTheme.panelMuted)
+                let statusFG: Color = state.isError
+                    ? EmberTheme.errorFG
+                    : (state.stage == .sent ? EmberTheme.badgeDeviceFG : EmberTheme.secondaryText)
+                let statusBorder: Color = state.isError
+                    ? EmberTheme.errorBorder
+                    : (state.stage == .sent ? EmberTheme.badgeDeviceBorder : EmberTheme.border)
+
+                Text(statusMessage)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(statusFG)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(statusBG, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(statusBorder, lineWidth: 1)
+                    )
+            }
+
+            if showFooterActions {
+                HStack(spacing: 10) {
+                    Spacer(minLength: 0)
+
+                    Button {
+                        onCancel()
+                    } label: {
+                        Text("Cancel")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(EmberTheme.muted)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(EmberTheme.panelMuted, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .stroke(EmberTheme.border, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(state.stage == .sending)
+
+                    Button {
+                        onSend(toText, subjectText, bodyText)
+                    } label: {
+                        HStack(spacing: 6) {
+                            if state.stage == .sending {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .tint(EmberTheme.onSolid)
+                            } else {
+                                Image(systemName: "paperplane.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            Text(state.stage == .sending ? "Sending…" : "Send")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(EmberTheme.onSolid)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(
+                            state.stage == .sending
+                                ? EmberTheme.accentFill.opacity(0.6)
+                                : EmberTheme.accentFill,
+                            in: RoundedRectangle(cornerRadius: 8)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(state.stage == .sending)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(EmberTheme.paper, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(EmberTheme.border, lineWidth: 1)
+        )
     }
 }
