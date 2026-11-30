@@ -108,8 +108,10 @@ fun HomeScreen(
     }
     val allNotes = state.allContextNotes
     val routing = state.derivedRouting
-    val activeReminders = remember(state.reminders) {
-        state.reminders.filterNot { it.status.equals("cancelled", ignoreCase = true) }
+    val now = Instant.now()
+    val upcomingReminders = state.reminders.filter { reminder ->
+        reminder.status == "scheduled" &&
+            runCatching { Instant.parse(reminder.dueAt) }.getOrNull()?.isAfter(now) == true
     }
 
     LazyColumn(
@@ -146,7 +148,7 @@ fun HomeScreen(
                 },
                 onRefreshClick = onRefreshData,
             ) {
-                if (activeReminders.isEmpty() || isNightQuietHours) {
+                if (upcomingReminders.isEmpty() || isNightQuietHours) {
                     Surface(
                         color = colors.accentLight,
                         shape = RoundedCornerShape(8.dp),
@@ -191,7 +193,7 @@ fun HomeScreen(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
 
-                if (activeReminders.isEmpty()) {
+                if (upcomingReminders.isEmpty()) {
                     Text(
                         text = "No upcoming reminders scheduled.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -199,7 +201,7 @@ fun HomeScreen(
                     )
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        activeReminders.take(4).forEach { reminder ->
+                        upcomingReminders.take(4).forEach { reminder ->
                             val repeatLabel = HearthHelpers.formatRepeatLabel(reminder.repeat)
                             Row(
                                 modifier = Modifier

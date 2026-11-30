@@ -119,7 +119,15 @@ struct HomeView: View {
     // MARK: - 1. Today Card
 
     private var todayCard: some View {
-        HearthHomeCard(
+        let now = Date()
+        let upcomingReminders = viewModel.reminders.filter { reminder in
+            guard reminder.status == "scheduled",
+                  let due = HearthHelpers.parseISODate(reminder.dueAt)
+            else { return false }
+            return due > now
+        }
+
+        return HearthHomeCard(
             systemImage: "bell",
             title: "Today",
             primaryFooterLabel: "Open Reminders",
@@ -133,7 +141,7 @@ struct HomeView: View {
             }
         ) {
             VStack(alignment: .leading, spacing: 10) {
-                if viewModel.reminders.isEmpty || isNightQuietHours {
+                if upcomingReminders.isEmpty || isNightQuietHours {
                     HStack(spacing: 8) {
                         Image(systemName: "moon")
                             .font(.system(size: 14, weight: .semibold))
@@ -159,13 +167,13 @@ struct HomeView: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(EmberTheme.text)
 
-                    if viewModel.reminders.isEmpty {
+                    if upcomingReminders.isEmpty {
                         Text("No upcoming reminders scheduled.")
                             .font(.subheadline)
                             .foregroundStyle(EmberTheme.muted)
                     } else {
                         VStack(alignment: .leading, spacing: 7) {
-                            ForEach(Array(viewModel.reminders.prefix(4))) { reminder in
+                            ForEach(upcomingReminders.prefix(4)) { reminder in
                                 let repeatLabel = HearthHelpers.formatRepeatLabel(reminder.repeatRule)
 
                                 Button(action: onOpenReminders) {
@@ -1005,12 +1013,7 @@ struct HomeView: View {
         let trimmed = rawISO.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "Soon" }
 
-        let isoFraction = ISO8601DateFormatter()
-        isoFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let isoBasic = ISO8601DateFormatter()
-        isoBasic.formatOptions = [.withInternetDateTime]
-
-        guard let date = isoFraction.date(from: trimmed) ?? isoBasic.date(from: trimmed) else {
+        guard let date = HearthHelpers.parseISODate(trimmed) else {
             return String(trimmed.prefix(16))
         }
 
