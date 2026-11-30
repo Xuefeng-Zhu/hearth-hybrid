@@ -3296,3 +3296,569 @@ dialog.workspace-drawer[open] {
     transform: translateY(4px);
   }
 }
+
+
+/* ==========================================================================
+   Hearth Web Parity: Threads, Chat Search, Approvals, List Search, Goals, Feed,
+   Memory Kinds, Skills Editor, Reminders History & Inbox Reply
+   ========================================================================== */
+
+/* 3-column form row (Memory Key / Kind / Tags) */
+.form-row--three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 720px) {
+  .form-row--three {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Additional form controls inside approval cards & home goal forms */
+.tool-draft-card select,
+.tool-draft-card input[type='datetime-local'],
+.goal-add-form input[type='text'],
+.goal-add-form input[type='date'],
+.goal-add-form input[type='number'] {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: var(--space-2) var(--control-padding);
+  border: var(--field-outline);
+  border-radius: var(--radius-control);
+  background: var(--field-surface);
+  color: var(--text);
+  font-size: var(--control-font-size);
+  line-height: var(--control-line-height);
+}
+
+/* Sidebar & Mobile Drawer Chats Section */
+.threads-section {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-height: 0;
+}
+
+.threads-section__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-inline: var(--space-2) var(--space-1);
+  margin-bottom: 2px;
+}
+
+.threads-section__label {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.threads-new-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 2px 8px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.threads-new-btn:hover {
+  background: var(--accent-light);
+  border-color: var(--focus);
+}
+
+.threads-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 260px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.thread-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--radius-control);
+  min-width: 0;
+}
+
+.thread-row:hover {
+  background: var(--nav-hover);
+}
+
+.thread-row--active {
+  background: var(--nav-active);
+}
+
+.thread-link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--secondary-text);
+  font-size: 13.5px;
+  font-weight: 550;
+  text-align: start;
+}
+
+.thread-row--active .thread-link {
+  color: var(--selection-text);
+  font-weight: 650;
+}
+
+.thread-pin-icon {
+  flex: none;
+  color: var(--accent);
+  display: inline-flex;
+}
+
+.thread-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread-overflow {
+  width: 28px;
+  height: 28px;
+  opacity: 0.75;
+}
+
+.thread-row:hover .thread-overflow,
+.thread-overflow[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.thread-rename-form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+}
+
+.thread-rename-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  padding: 3px 8px;
+  border: var(--field-outline);
+  border-radius: var(--radius-small);
+  background: var(--field-surface);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.thread-menu-popover {
+  position: fixed;
+  z-index: 60;
+  min-width: 170px;
+  padding: var(--space-1);
+  display: grid;
+  gap: 2px;
+  box-shadow: 0 12px 32px var(--floating-shadow);
+}
+
+.thread-menu__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 550;
+  text-align: start;
+}
+
+.thread-menu__item:hover:not(:disabled) {
+  background: var(--nav-hover);
+  color: var(--selection-text);
+}
+
+.thread-summary-popover {
+  position: fixed;
+  z-index: 60;
+  width: min(320px, calc(100vw - 24px));
+  display: grid;
+  gap: var(--space-2);
+  box-shadow: 0 14px 36px var(--floating-shadow);
+}
+
+.thread-summary__header h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.thread-summary__body {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--secondary-text);
+}
+
+.thread-summary__actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Grouped Chat Search Results */
+.chat-search-results {
+  margin-top: var(--space-2);
+  max-height: 280px;
+  overflow-y: auto;
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: var(--surface-border);
+}
+
+.chat-search-group {
+  display: grid;
+  gap: 4px;
+}
+
+.chat-search-group__title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding-inline: 4px;
+}
+
+.chat-search-hit {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: 7px 10px;
+  border: var(--surface-border);
+  border-radius: var(--radius-control);
+  background: var(--canvas);
+  color: var(--text);
+  text-align: start;
+}
+
+.chat-search-hit:hover {
+  background: var(--accent-light);
+  border-color: var(--focus);
+}
+
+.chat-search-hit__snippet {
+  min-width: 0;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-search-hit__meta {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* Approval Cards */
+.approval-card__summary {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(64px, auto) minmax(0, 1fr);
+  gap: 6px var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--panel-muted);
+  font-size: 13.5px;
+}
+
+.approval-card__summary dt {
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.approval-card__summary dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* List Search Bar (Reminders, Inbox, Skills) */
+.list-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.list-search__field {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  padding: 4px var(--control-padding);
+  border: var(--field-outline);
+  border-radius: var(--radius-control);
+  background: var(--field-surface);
+}
+
+.list-search__field:focus-within {
+  border-color: var(--focus);
+}
+
+.list-search__field > .line-icon {
+  color: var(--muted);
+}
+
+.list-search__input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--control-font-size);
+}
+
+.list-search__input:focus-visible {
+  outline: 0;
+}
+
+.list-search__clear {
+  width: 26px;
+  height: 26px;
+}
+
+.list-search__count {
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Home Goals & Feed Cards */
+.goal-add-form {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  margin-bottom: var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--panel-muted);
+  border: var(--surface-border);
+}
+
+.goals-list {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.goal-item {
+  display: grid;
+  gap: 6px;
+  padding-bottom: var(--space-2);
+  border-bottom: var(--surface-border);
+}
+
+.goal-item:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.goal-item__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.goal-item__title {
+  font-weight: 650;
+  color: var(--text);
+}
+
+.goal-item--done .goal-item__title {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.goal-progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent-fill);
+}
+
+.goal-item__controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.goal-range {
+  flex: 1 1 110px;
+  accent-color: var(--accent-fill);
+}
+
+.feed-sections {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.feed-section {
+  display: grid;
+  gap: 6px;
+}
+
+.feed-section__title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--accent);
+}
+
+.feed-link-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.feed-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+  font-weight: 600;
+  font-size: 13.5px;
+  text-decoration: none;
+}
+
+.feed-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.feed-link__snippet {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Memory Grouped by Kind */
+.memory-groups {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.memory-kind-section {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.memory-kind-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--secondary-text);
+}
+
+.memory-kind-header .line-icon {
+  color: var(--accent);
+}
+
+/* Reminders Cancel + History */
+.item-card__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.reminder-card__actions,
+.skill-card__actions,
+.inbox-reader__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.reminder-runs-inline {
+  margin-top: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--panel-muted);
+  font-size: 12.5px;
+  color: var(--secondary-text);
+  display: grid;
+  gap: 4px;
+}
+
+.reminders-history {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.reminders-history__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.reminders-history__header h3 {
+  margin: 0;
+  font: 600 1.15rem / 1.2 Georgia, serif;
+}
+
+/* Skills Footer Layout */
+.skill-card__footer {
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* Inbox Reply Box */
+.inbox-reply-box {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: var(--surface-border);
+}

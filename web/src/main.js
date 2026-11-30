@@ -27,7 +27,20 @@ import {
   geocodeCity,
   filterToolsStatus,
   getRegisteredDeviceLabel,
+  normalizeFeedTopics,
 } from './settings.js';
+import { createThreadsController } from './threads.js';
+import { buildApprovalCard } from './approvals.js';
+import {
+  mountListSearchBar,
+  filterReminders,
+  filterInboxMessages,
+  filterSkills,
+  shouldFocusSearchOnSlash,
+  groupMemoryByKind,
+  normalizeMemoryKind,
+} from './list-search.js';
+import { createGoalsFeedController } from './goals-feed.js';
 
 const PRIVATE_MEMORY_KEY = 'hearth_hybrid_private_memory_v1';
 
@@ -52,9 +65,14 @@ let appSettings = loadSettings();
 let syncedMemory = [];
 let privateMemory = loadPrivateMemory();
 let remindersData = [];
+let reminderRunsData = [];
+let reminderRunsUnavailable = false;
+const reminderRunsById = new Map();
 let skillsData = [];
+let editingSkill = null;
 let artifactsData = [];
 let selectedArtifactId = null;
+let openInboxReplyId = null;
 
 let weatherState = {
   loading: false,
@@ -135,6 +153,12 @@ const settingsWeatherSaveBtn = document.getElementById('settings-weather-save');
 const settingsWeatherResolved = document.getElementById('settings-weather-resolved');
 const settingsWeatherError = document.getElementById('settings-weather-error');
 const settingsShowEmailCheckbox = document.getElementById('settings-show-email');
+const settingsFeedForm = document.getElementById('settings-feed-form');
+const settingsFeedTopicsInput = document.getElementById('settings-feed-topics');
+const settingsFeedSaved = document.getElementById('settings-feed-saved');
+const sidebarThreadsEl = document.getElementById('sidebar-threads');
+const drawerThreadsEl = document.getElementById('drawer-threads');
+const threadTitleEl = document.getElementById('thread-title');
 
 const onDeviceChip = document.getElementById('on-device-chip');
 const onDeviceLabel = document.getElementById('on-device-label');
@@ -173,6 +197,7 @@ const closeChatSearchBtn = document.getElementById('close-chat-search');
 
 const memoryForm = document.getElementById('memory-form');
 const memKey = document.getElementById('mem-key');
+const memKind = document.getElementById('mem-kind');
 const memTags = document.getElementById('mem-tags');
 const memValue = document.getElementById('mem-value');
 const memPrivate = document.getElementById('mem-private');
@@ -183,10 +208,13 @@ const remTitle = document.getElementById('rem-title');
 const remBody = document.getElementById('rem-body');
 const remDue = document.getElementById('rem-due');
 const remRepeat = document.getElementById('rem-repeat');
+const remindersSearchEl = document.getElementById('reminders-search');
 const remindersList = document.getElementById('reminders-list');
+const remindersHistoryEl = document.getElementById('reminders-history');
 
 const inboxAddressPill = document.getElementById('inbox-address-pill');
 const refreshInboxBtn = document.getElementById('refresh-inbox-btn');
+const inboxSearchEl = document.getElementById('inbox-search');
 const inboxStateEl = document.getElementById('inbox-state');
 const inboxWorkspace = document.getElementById('inbox-workspace');
 const inboxListEl = document.getElementById('inbox-list');
@@ -195,6 +223,9 @@ const inboxReaderEl = document.getElementById('inbox-reader');
 const timelineList = document.getElementById('timeline-list');
 const refreshTimelineBtn = document.getElementById('refresh-timeline-btn');
 
+const newSkillBtn = document.getElementById('new-skill-btn');
+const skillFormWrap = document.getElementById('skill-form-wrap');
+const skillsSearchEl = document.getElementById('skills-search');
 const skillsGrid = document.getElementById('skills-grid');
 const refreshSkillsBtn = document.getElementById('refresh-skills-btn');
 
@@ -208,6 +239,12 @@ const routingStatsEl = document.getElementById('routing-stats');
 const refreshRoutingBtn = document.getElementById('refresh-routing-btn');
 
 const appToast = document.getElementById('app-toast');
+
+let threadsController = null;
+let goalsFeedController = null;
+let remindersSearch = null;
+let inboxSearch = null;
+let skillsSearch = null;
 
 // --- Ember Mascots ---
 let headerMascot = null;
@@ -573,7 +610,10 @@ function showToast({ message, checkpointId = null, onUndone = null, durationMs =
           refreshArtifacts(),
           refreshMemory(),
           refreshReminders(),
+          refreshSkills(),
           refreshTimeline(),
+          threadsController?.refreshThreads(),
+          goalsFeedController?.refreshGoals(),
         ]);
         showToast({ message: 'Change undone.', durationMs: 3200 });
       } catch (err) {
@@ -1141,9 +1181,14 @@ function renderHome() {
       openChatWithPrompt('Give me a quick morning brief for our household today.'),
   });
 
+  const goalsCard = goalsFeedController?.buildGoalsCard() || null;
+  const feedCard = goalsFeedController?.buildFeedCard() || null;
+
   const homeCards = [
     todayCard,
     weatherCard,
+    ...(goalsCard ? [goalsCard] : []),
+    ...(feedCard ? [feedCard] : []),
     ...(inboxCard ? [inboxCard] : []),
     memoryCard,
     routingCard,
@@ -1181,11 +1226,14 @@ function openChatWithPrompt(prefill = '') {
 }
 
 function applyChatSearchFilter() {
+  const resultsEl = document.getElementById('chat-search-results');
+  if (resultsEl && !resultsEl.classList.contains('hidden')) {
+    return;
+  }
   const query = chatSearchInput ? chatSearchInput.value.trim().toLowerCase() : '';
   const allMsgs = Array.from(chatMessages.querySelectorAll('.msg:not(.msg--thinking)'));
   if (!query || chatFindBar?.classList.contains('hidden')) {
     allMsgs.forEach((el) => el.classList.remove('hidden'));
-    if (chatSearchCount) chatSearchCount.textContent = '';
     return;
   }
   let matches = 0;
@@ -1198,6 +1246,63 @@ function applyChatSearchFilter() {
   if (chatSearchCount) {
     chatSearchCount.textContent = matches === 1 ? '1 match' : `${matches} matches`;
   }
+}
+
+function clearChatTranscript() {
+  chatMessages.replaceChildren();
+  chatView?.classList.remove('is-chatting');
+}
+
+function renderStoredMessages(messages = []) {
+  clearChatTranscript();
+  if (!Array.isArray(messages) || messages.length === 0) return;
+  markChatActive();
+  let lastUserPrompt = '';
+  messages.forEach((m) => {
+    const text = String(m?.content ?? '');
+    if (m?.role === 'user') {
+      lastUserPrompt = text;
+      const article = document.createElement('article');
+      article.className = 'msg msg--user';
+      article.innerHTML = `<div class="msg__body">${escapeHtml(text)}</div>`;
+      chatMessages.appendChild(article);
+      return;
+    }
+
+    const article = document.createElement('article');
+    article.className = 'msg msg--ember';
+    const content = document.createElement('div');
+    content.className = 'msg__content';
+
+    const card = document.createElement('div');
+    card.className = 'msg__card';
+    card.innerHTML = `<div class="msg__body">${renderMarkdown(text)}</div>`;
+    content.append(card);
+
+    const meta = m?.meta && typeof m.meta === 'object' ? m.meta : {};
+    if (meta.badge) {
+      const bClass = badgeClassFor(meta.actualSide, meta.badge);
+      const routeRow = document.createElement('div');
+      routeRow.className = 'msg__route-row';
+      routeRow.innerHTML = `<span class="badge badge--compact ${bClass}">${escapeHtml(meta.badge)}</span>`;
+      content.append(routeRow);
+    }
+
+    const createdDate = m?.created_at ? new Date(m.created_at) : new Date();
+    const safeCreated = Number.isNaN(createdDate.getTime()) ? new Date() : createdDate;
+    const toolbar = buildMessageToolbar({
+      copyText: text,
+      retryPrompt: lastUserPrompt,
+      createdAt: safeCreated,
+      replyResult: meta.route
+        ? { text, route: meta.route, actualSide: meta.actualSide }
+        : null,
+    });
+    content.append(toolbar);
+    article.append(createEmberMascot('idle'), content);
+    chatMessages.appendChild(article);
+  });
+  scrollChatToBottom();
 }
 
 function appendUserMessage(text) {
@@ -1598,6 +1703,24 @@ function appendEmberMessage(res, retryPrompt = '') {
     });
   }
 
+  if (Array.isArray(res.approvals) && res.approvals.length > 0) {
+    res.approvals.forEach((proposal) => {
+      content.append(
+        buildApprovalCard(proposal, {
+          spriteApi: spriteOnline ? spriteApi : null,
+          showToast,
+          onApproved: async (toolName) => {
+            if (toolName === 'create_reminder') {
+              await Promise.all([refreshReminders(), refreshTimeline()]);
+            } else if (toolName === 'save_memory') {
+              await Promise.all([refreshMemory(), refreshTimeline()]);
+            }
+          },
+        })
+      );
+    });
+  }
+
   const routeRow = document.createElement('div');
   routeRow.className = 'msg__route-row';
   routeRow.innerHTML = `
@@ -1708,6 +1831,7 @@ async function submitChatPrompt(rawPrompt, { initialRedactionMapping = null } = 
     appendEmberMessage(res, prompt);
     isSending = false;
     updateEmberState('happy', { revertAfterMs: 1400 });
+    void threadsController?.recordTurn({ userText: prompt, assistantRes: res });
     refreshRoutingStats();
   } catch (err) {
     thinkingEl.remove();
@@ -1789,9 +1913,13 @@ function applyEmailVisibility() {
   if (settingsShowEmailCheckbox) {
     settingsShowEmailCheckbox.checked = showEmail;
   }
-  if (!showEmail && currentView === 'inbox') {
-    selectTab('home');
+  if (!showEmail) {
+    openInboxReplyId = null;
+    if (currentView === 'inbox') {
+      selectTab('home');
+    }
   }
+  renderInboxReader();
   syncToolsGating();
   renderHome();
 }
@@ -1874,6 +2002,9 @@ function syncSettingsView() {
   if (settingsShowEmailCheckbox) {
     settingsShowEmailCheckbox.checked = appSettings.showEmail !== false;
   }
+  if (settingsFeedTopicsInput && document.activeElement !== settingsFeedTopicsInput) {
+    settingsFeedTopicsInput.value = (appSettings.feedTopics || []).join(', ');
+  }
   updateSidebarMode();
 }
 
@@ -1918,6 +2049,9 @@ async function checkSpriteHealth() {
     spriteLabel.textContent = 'Sprite offline';
     syncSettingsView();
     syncToolsGating();
+    threadsController?.refreshThreads();
+    goalsFeedController?.refreshGoals();
+    goalsFeedController?.refreshFeed();
     renderAllEmptyFallbacks();
     renderHome();
     return;
@@ -1931,6 +2065,9 @@ async function checkSpriteHealth() {
     syncSettingsView();
     await Promise.all([
       refreshToolsStatus({ refresh: hasLoadedToolsOnce }),
+      threadsController?.refreshThreads(),
+      goalsFeedController?.refreshGoals(),
+      goalsFeedController?.refreshFeed(),
       refreshMemory(),
       refreshReminders(),
       refreshTimeline(),
@@ -1948,6 +2085,9 @@ async function checkSpriteHealth() {
     spriteLabel.textContent = 'Sprite unreachable';
     syncSettingsView();
     syncToolsGating();
+    threadsController?.refreshThreads();
+    goalsFeedController?.refreshGoals();
+    goalsFeedController?.refreshFeed();
     renderAllEmptyFallbacks();
     renderRoutingStats(null);
   }
@@ -1991,25 +2131,46 @@ function renderMemoryList() {
   if (combined.length === 0) {
     renderEmptyState(memoryList, 'No household notes yet. Add a synced or private note above.');
   } else {
-    memoryList.innerHTML = combined
-      .map(
-        (n) => `
-        <div class="item-card">
-          <div class="item-card__top">
-            <span class="item-card__title">${escapeHtml(n.key)}</span>
-            <span class="badge ${n.private ? 'badge--private' : 'badge--cloud'}">
-              ${n.private ? 'Private · On device' : 'Synced'}
-            </span>
-          </div>
-          <div class="item-card__body">${escapeHtml(n.value)}</div>
-          ${
-            n.tags?.length
-              ? `<div class="item-card__meta">Tags: ${escapeHtml(n.tags.join(', '))}</div>`
-              : ''
-          }
-        </div>`
-      )
-      .join('');
+    const sections = groupMemoryByKind(combined).filter((sec) => sec.notes.length > 0);
+    const groupsWrap = document.createElement('div');
+    groupsWrap.className = 'memory-groups';
+
+    for (const sec of sections) {
+      const secEl = document.createElement('section');
+      secEl.className = 'memory-kind-section';
+      secEl.dataset.kind = sec.kind;
+
+      const header = document.createElement('div');
+      header.className = 'memory-kind-header';
+      header.innerHTML = `${iconMarkup(sec.icon, 15)}<span>${escapeHtml(sec.label)}</span><span class="badge badge--compact badge--offline">${sec.notes.length}</span>`;
+      secEl.append(header);
+
+      const list = document.createElement('div');
+      list.className = 'item-list';
+      list.innerHTML = sec.notes
+        .map(
+          (n) => `
+          <div class="item-card">
+            <div class="item-card__top">
+              <span class="item-card__title">${escapeHtml(n.key)}</span>
+              <span class="badge ${n.private ? 'badge--private' : 'badge--cloud'}">
+                ${n.private ? 'Private · On device' : 'Synced'}
+              </span>
+            </div>
+            <div class="item-card__body">${escapeHtml(n.value)}</div>
+            ${
+              n.tags?.length
+                ? `<div class="item-card__meta">Tags: ${escapeHtml(n.tags.join(', '))}</div>`
+                : ''
+            }
+          </div>`
+        )
+        .join('');
+      secEl.append(list);
+      groupsWrap.append(secEl);
+    }
+
+    memoryList.replaceChildren(groupsWrap);
   }
   renderHome();
 }
@@ -2070,13 +2231,37 @@ function renderInboxReader() {
   title.className = 'inbox-reader__subject';
   title.textContent = merged.subject || '(No subject)';
 
+  const actionsWrap = document.createElement('div');
+  actionsWrap.className = 'inbox-reader__actions';
+
+  const canReplyEmail =
+    appSettings.showEmail !== false &&
+    !inboxState.disabled &&
+    toolsStatus?.send_email?.available !== false &&
+    Boolean(merged.id);
+
+  if (canReplyEmail) {
+    const replyToggleBtn = document.createElement('button');
+    replyToggleBtn.type = 'button';
+    replyToggleBtn.className = 'btn-secondary btn-sm inbox-reply-toggle';
+    replyToggleBtn.innerHTML = `${iconMarkup('mail', 15)}<span>${
+      openInboxReplyId === merged.id ? 'Close reply' : 'Reply'
+    }</span>`;
+    replyToggleBtn.addEventListener('click', () => {
+      openInboxReplyId = openInboxReplyId === merged.id ? null : merged.id;
+      renderInboxReader();
+    });
+    actionsWrap.append(replyToggleBtn);
+  }
+
   const askBtn = document.createElement('button');
   askBtn.type = 'button';
   askBtn.className = 'btn-primary btn-sm inbox-ask-btn';
   askBtn.innerHTML = `${iconMarkup('shield', 15)}<span>Ask about this</span>`;
   askBtn.addEventListener('click', () => askAboutInboxMessage(merged));
+  actionsWrap.append(askBtn);
 
-  topRow.append(title, askBtn);
+  topRow.append(title, actionsWrap);
 
   const meta = document.createElement('div');
   meta.className = 'inbox-reader__meta';
@@ -2107,6 +2292,88 @@ function renderInboxReader() {
   }
 
   inboxReaderEl.append(header, body);
+
+  if (canReplyEmail && openInboxReplyId === merged.id) {
+    const replyBox = document.createElement('div');
+    replyBox.className = 'inbox-reply-box';
+
+    const rLabel = document.createElement('label');
+    rLabel.className = 'field-group';
+    const rSpan = document.createElement('span');
+    rSpan.textContent = 'Reply';
+    const replyTextarea = document.createElement('textarea');
+    replyTextarea.rows = 3;
+    replyTextarea.placeholder = 'Write your reply…';
+    rLabel.append(rSpan, replyTextarea);
+
+    const statusMsg = document.createElement('p');
+    statusMsg.className = 'tool-draft-card__status hidden';
+    statusMsg.setAttribute('role', 'status');
+
+    const replyActions = document.createElement('div');
+    replyActions.className = 'tool-draft-card__actions';
+
+    const cancelReplyBtn = document.createElement('button');
+    cancelReplyBtn.type = 'button';
+    cancelReplyBtn.className = 'btn-ghost btn-sm';
+    cancelReplyBtn.textContent = 'Cancel';
+    cancelReplyBtn.addEventListener('click', () => {
+      openInboxReplyId = null;
+      renderInboxReader();
+    });
+
+    const sendReplyBtn = document.createElement('button');
+    sendReplyBtn.type = 'button';
+    sendReplyBtn.className = 'btn-primary btn-sm';
+    sendReplyBtn.innerHTML = `${iconMarkup('send', 14)}<span>Send</span>`;
+    sendReplyBtn.addEventListener('click', async () => {
+      const text = replyTextarea.value.trim();
+      if (!text) {
+        statusMsg.textContent = 'Enter a reply message before sending.';
+        statusMsg.classList.remove('hidden');
+        statusMsg.classList.add('tool-draft-card__status--error');
+        return;
+      }
+      replyTextarea.disabled = true;
+      cancelReplyBtn.disabled = true;
+      sendReplyBtn.disabled = true;
+      statusMsg.textContent = 'Sending reply…';
+      statusMsg.classList.remove('hidden', 'tool-draft-card__status--error');
+
+      try {
+        await spriteApi.replyInbox(merged.id, {
+          text,
+          confirmed: true,
+        });
+        openInboxReplyId = null;
+        renderInboxReader();
+        showToast({ message: 'Reply sent.', durationMs: 3200 });
+        void refreshTimeline();
+      } catch (err) {
+        if (err?.status === 403) {
+          inboxState.disabled = true;
+          openInboxReplyId = null;
+          renderInboxView();
+          renderHome();
+          return;
+        }
+        replyTextarea.disabled = false;
+        cancelReplyBtn.disabled = false;
+        sendReplyBtn.disabled = false;
+        statusMsg.textContent =
+          err?.status === 404 || err?.status === 401
+            ? 'Reply is unavailable on this server right now.'
+            : err?.detail || err?.message || 'Could not send reply right now.';
+        statusMsg.classList.remove('hidden');
+        statusMsg.classList.add('tool-draft-card__status--error');
+      }
+    });
+
+    replyActions.append(cancelReplyBtn, sendReplyBtn);
+    replyBox.append(rLabel, statusMsg, replyActions);
+    inboxReaderEl.append(replyBox);
+    queueMicrotask(() => replyTextarea.focus());
+  }
 }
 
 function renderInboxView() {
@@ -2154,9 +2421,23 @@ function renderInboxView() {
   }
 
   if (inboxState.messages.length === 0) {
+    inboxSearch?.setCount(0, 0);
     inboxWorkspace.classList.add('hidden');
     inboxStateEl.classList.remove('hidden');
     renderEmptyState(inboxStateEl, 'Your household inbox is calm — no messages yet.', true);
+    return;
+  }
+
+  const filteredMessages = filterInboxMessages(
+    inboxState.messages,
+    inboxSearch?.getQuery() || ''
+  );
+  inboxSearch?.setCount(filteredMessages.length, inboxState.messages.length);
+
+  if (filteredMessages.length === 0) {
+    inboxWorkspace.classList.add('hidden');
+    inboxStateEl.classList.remove('hidden');
+    renderEmptyState(inboxStateEl, 'No messages match your search.');
     return;
   }
 
@@ -2166,13 +2447,13 @@ function renderInboxView() {
 
   if (
     !inboxState.selectedId ||
-    !inboxState.messages.some((m) => m.id === inboxState.selectedId)
+    !filteredMessages.some((m) => m.id === inboxState.selectedId)
   ) {
-    inboxState.selectedId = inboxState.messages[0]?.id || null;
+    inboxState.selectedId = filteredMessages[0]?.id || null;
   }
 
   inboxListEl.replaceChildren();
-  inboxState.messages.forEach((msg) => {
+  filteredMessages.forEach((msg) => {
     const active = msg.id === inboxState.selectedId;
     const item = document.createElement('button');
     item.type = 'button';
@@ -2276,41 +2557,215 @@ async function refreshInbox() {
   renderHome();
 }
 
-// --- Reminders View (with Repeat chip) ---
+// --- Reminders View (Search, Repeat chip, Cancel + Delivery History) ---
+function renderReminderHistorySection() {
+  if (!remindersHistoryEl) return;
+  if (!spriteOnline || reminderRunsUnavailable || reminderRunsData.length === 0) {
+    remindersHistoryEl.classList.add('hidden');
+    remindersHistoryEl.replaceChildren();
+    return;
+  }
+
+  remindersHistoryEl.classList.remove('hidden');
+  remindersHistoryEl.replaceChildren();
+
+  const header = document.createElement('div');
+  header.className = 'reminders-history__header';
+  const h3 = document.createElement('h3');
+  h3.textContent = 'Delivery history';
+  const refreshBtn = document.createElement('button');
+  refreshBtn.type = 'button';
+  refreshBtn.className = 'btn-secondary btn-sm';
+  refreshBtn.innerHTML = `${iconMarkup('refresh', 14)}<span>Refresh</span>`;
+  refreshBtn.addEventListener('click', () => refreshReminderRuns());
+  header.append(h3, refreshBtn);
+
+  const list = document.createElement('div');
+  list.className = 'item-list';
+  reminderRunsData.slice(0, 12).forEach((run) => {
+    const card = document.createElement('div');
+    card.className = 'item-card';
+    const firedStr = run.fired_at ? new Date(run.fired_at).toLocaleString() : '';
+    const statusText = run.delivered ? 'Delivered' : 'Fired';
+    const channelText = run.channel ? ` · ${run.channel}` : '';
+    card.innerHTML = `
+      <div class="item-card__top">
+        <span class="item-card__title">${escapeHtml(run.title || 'Reminder')}</span>
+        <span class="badge ${run.delivered ? 'badge--on-device' : 'badge--offline'}">${escapeHtml(statusText)}</span>
+      </div>
+      <div class="item-card__meta">${escapeHtml(firedStr)}${escapeHtml(channelText)}</div>
+    `;
+    list.append(card);
+  });
+
+  remindersHistoryEl.append(header, list);
+}
+
+async function refreshReminderRuns() {
+  if (!spriteOnline) {
+    renderReminderHistorySection();
+    return;
+  }
+  try {
+    const runs = await spriteApi.listReminderRuns({ limit: 20 });
+    reminderRunsData = Array.isArray(runs) ? runs : [];
+    reminderRunsUnavailable = false;
+  } catch {
+    reminderRunsData = [];
+    reminderRunsUnavailable = true;
+  }
+  renderReminderHistorySection();
+}
+
+function renderRemindersView() {
+  if (!remindersList) return;
+  if (!spriteOnline && remindersData.length === 0) {
+    remindersSearch?.setCount(0, 0);
+    renderEmptyState(remindersList, 'Connect Sprite backend to view & schedule reminders.');
+    renderReminderHistorySection();
+    return;
+  }
+
+  if (remindersData.length === 0) {
+    remindersSearch?.setCount(0, 0);
+    renderEmptyState(remindersList, 'No reminders scheduled yet.');
+    renderReminderHistorySection();
+    return;
+  }
+
+  const filtered = filterReminders(remindersData, remindersSearch?.getQuery() || '');
+  remindersSearch?.setCount(filtered.length, remindersData.length);
+
+  if (filtered.length === 0) {
+    renderEmptyState(remindersList, 'No reminders match your search.');
+    renderReminderHistorySection();
+    return;
+  }
+
+  remindersList.replaceChildren();
+  filtered.forEach((r) => {
+    const card = document.createElement('div');
+    card.className = 'item-card';
+
+    const repeatLabel = formatRepeatLabel(r.repeat);
+    const statusClass = r.status === 'cancelled' ? 'badge--offline' : 'badge--on-device';
+
+    const top = document.createElement('div');
+    top.className = 'item-card__top';
+    top.innerHTML = `
+      <span class="item-card__title">${escapeHtml(r.title)}</span>
+      <div class="item-card__badges">
+        ${
+          repeatLabel
+            ? `<span class="badge badge--private repeat-chip">${iconMarkup('repeat', 12)}<span>${escapeHtml(repeatLabel)}</span></span>`
+            : ''
+        }
+        <span class="badge ${statusClass}">${escapeHtml(r.status || 'scheduled')}</span>
+      </div>
+    `;
+    card.append(top);
+
+    if (r.body) {
+      const bodyEl = document.createElement('div');
+      bodyEl.className = 'item-card__body';
+      bodyEl.textContent = r.body;
+      card.append(bodyEl);
+    }
+
+    const footer = document.createElement('div');
+    footer.className = 'item-card__footer';
+
+    const meta = document.createElement('div');
+    meta.className = 'item-card__meta';
+    meta.textContent = `Due: ${new Date(r.due_at).toLocaleString()}`;
+
+    const actions = document.createElement('div');
+    actions.className = 'reminder-card__actions';
+
+    if (r.id && spriteOnline) {
+      const historyBtn = document.createElement('button');
+      historyBtn.type = 'button';
+      historyBtn.className = 'btn-ghost btn-sm';
+      const isExpanded = reminderRunsById.has(r.id);
+      historyBtn.innerHTML = `${iconMarkup('history', 14)}<span>${isExpanded ? 'Hide history' : 'History'}</span>`;
+      historyBtn.addEventListener('click', async () => {
+        if (reminderRunsById.has(r.id)) {
+          reminderRunsById.delete(r.id);
+          renderRemindersView();
+          return;
+        }
+        historyBtn.disabled = true;
+        try {
+          const runs = await spriteApi.listReminderRuns(r.id, { limit: 10 });
+          reminderRunsById.set(r.id, Array.isArray(runs) ? runs : []);
+        } catch {
+          reminderRunsById.set(r.id, []);
+        }
+        renderRemindersView();
+      });
+      actions.append(historyBtn);
+
+      if (r.status !== 'cancelled') {
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'btn-secondary btn-sm';
+        cancelBtn.textContent = 'Cancel';
+        cancelBtn.addEventListener('click', async () => {
+          cancelBtn.disabled = true;
+          try {
+            const res = await spriteApi.cancelReminder(r.id);
+            await Promise.all([refreshReminders(), refreshTimeline()]);
+            showToast({
+              message: `Cancelled "${r.title}"`,
+              checkpointId: res?.checkpoint_id || null,
+              onUndone: () => refreshReminders(),
+            });
+          } catch {
+            cancelBtn.disabled = false;
+          }
+        });
+        actions.append(cancelBtn);
+      }
+    }
+
+    footer.append(meta, actions);
+    card.append(footer);
+
+    if (r.id && reminderRunsById.has(r.id)) {
+      const runs = reminderRunsById.get(r.id) || [];
+      const runsBox = document.createElement('div');
+      runsBox.className = 'reminder-runs-inline';
+      if (runs.length === 0) {
+        runsBox.textContent = 'No delivery history for this reminder yet.';
+      } else {
+        runs.forEach((run) => {
+          const row = document.createElement('div');
+          const when = run.fired_at ? new Date(run.fired_at).toLocaleString() : 'Fired';
+          const status = run.delivered ? 'delivered' : 'fired';
+          row.textContent = `${when} · ${status}${run.channel ? ` (${run.channel})` : ''}`;
+          runsBox.append(row);
+        });
+      }
+      card.append(runsBox);
+    }
+
+    remindersList.append(card);
+  });
+
+  renderReminderHistorySection();
+}
+
 async function refreshReminders() {
   if (!spriteOnline) {
-    renderEmptyState(remindersList, 'Connect Sprite backend to view & schedule reminders.');
+    renderRemindersView();
     renderHome();
     return;
   }
   try {
     const reminders = await spriteApi.listReminders();
     remindersData = Array.isArray(reminders) ? reminders : [];
-    if (remindersData.length === 0) {
-      renderEmptyState(remindersList, 'No reminders scheduled yet.');
-    } else {
-      remindersList.innerHTML = remindersData
-        .map((r) => {
-          const repeatLabel = formatRepeatLabel(r.repeat);
-          return `
-          <div class="item-card">
-            <div class="item-card__top">
-              <span class="item-card__title">${escapeHtml(r.title)}</span>
-              <div class="item-card__badges">
-                ${
-                  repeatLabel
-                    ? `<span class="badge badge--private repeat-chip">${iconMarkup('repeat', 12)}<span>${escapeHtml(repeatLabel)}</span></span>`
-                    : ''
-                }
-                <span class="badge badge--on-device">${escapeHtml(r.status)}</span>
-              </div>
-            </div>
-            ${r.body ? `<div class="item-card__body">${escapeHtml(r.body)}</div>` : ''}
-            <div class="item-card__meta">Due: ${escapeHtml(new Date(r.due_at).toLocaleString())}</div>
-          </div>`;
-        })
-        .join('');
-    }
+    renderRemindersView();
+    void refreshReminderRuns();
   } catch (err) {
     renderEmptyState(remindersList, err.message);
   }
@@ -2358,7 +2813,10 @@ async function refreshTimeline() {
             refreshArtifacts(),
             refreshMemory(),
             refreshReminders(),
+            refreshSkills(),
             refreshTimeline(),
+            threadsController?.refreshThreads(),
+            goalsFeedController?.refreshGoals(),
           ]);
         } catch (err) {
           showToast({ message: `Undo failed: ${err.message}`, durationMs: 4500 });
@@ -2371,10 +2829,134 @@ async function refreshTimeline() {
   }
 }
 
-// --- Skills View ---
+// --- Skills View (Search, New / Edit / Delete / Try it) ---
+function renderSkillEditor() {
+  if (!skillFormWrap) return;
+  if (!editingSkill) {
+    skillFormWrap.classList.add('hidden');
+    skillFormWrap.replaceChildren();
+    return;
+  }
+
+  const existing = editingSkill.skill || null;
+  skillFormWrap.classList.remove('hidden');
+  skillFormWrap.replaceChildren();
+
+  const form = document.createElement('form');
+  form.className = 'card-form card skill-editor-card';
+
+  const heading = document.createElement('h3');
+  heading.style.margin = '0';
+  heading.textContent = existing ? 'Edit custom skill' : 'New custom skill';
+
+  const row = document.createElement('div');
+  row.className = 'form-row';
+
+  const titleLabel = document.createElement('label');
+  titleLabel.className = 'field-group';
+  titleLabel.innerHTML = '<span>Title</span>';
+  const titleInput = document.createElement('input');
+  titleInput.type = 'text';
+  titleInput.name = 'title';
+  titleInput.placeholder = 'e.g. Sunday meal prep';
+  titleInput.maxLength = 120;
+  titleInput.required = true;
+  titleInput.value = String(existing?.title || existing?.name || '');
+  titleLabel.append(titleInput);
+
+  const descLabel = document.createElement('label');
+  descLabel.className = 'field-group';
+  descLabel.innerHTML = '<span>Description</span>';
+  const descInput = document.createElement('input');
+  descInput.type = 'text';
+  descInput.name = 'description';
+  descInput.placeholder = 'Short summary of when to use it';
+  descInput.maxLength = 280;
+  descInput.value = String(existing?.description || '');
+  descLabel.append(descInput);
+
+  row.append(titleLabel, descLabel);
+
+  const promptLabel = document.createElement('label');
+  promptLabel.className = 'field-group';
+  promptLabel.innerHTML = '<span>Playbook prompt</span>';
+  const promptInput = document.createElement('textarea');
+  promptInput.name = 'markdown';
+  promptInput.rows = 4;
+  promptInput.placeholder = 'Write the prompt or instructions to prefill in Chat…';
+  promptInput.required = true;
+  promptInput.value = String(existing?.markdown ?? existing?.prompt ?? '');
+  promptLabel.append(promptInput);
+
+  const statusMsg = document.createElement('p');
+  statusMsg.className = 'tool-draft-card__status hidden';
+  statusMsg.setAttribute('role', 'status');
+
+  const footer = document.createElement('div');
+  footer.className = 'form-footer form-footer--end';
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'btn-ghost btn-sm';
+  cancelBtn.textContent = 'Cancel';
+  cancelBtn.addEventListener('click', () => {
+    editingSkill = null;
+    renderSkillEditor();
+  });
+
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'submit';
+  saveBtn.className = 'btn-primary btn-sm';
+  saveBtn.textContent = existing ? 'Save changes' : 'Create skill';
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const title = titleInput.value.trim();
+    const description = descInput.value.trim();
+    const markdown = promptInput.value.trim();
+    if (!title || !markdown) return;
+
+    saveBtn.disabled = true;
+    cancelBtn.disabled = true;
+    statusMsg.classList.add('hidden');
+
+    try {
+      const res = existing?.id
+        ? await spriteApi.updateSkill(existing.id, { title, description, markdown })
+        : await spriteApi.createSkill({ title, description, markdown });
+      editingSkill = null;
+      renderSkillEditor();
+      await Promise.all([refreshSkills(), refreshTimeline()]);
+      showToast({
+        message: existing ? `Updated "${title}"` : `Created skill "${title}"`,
+        checkpointId: res?.checkpoint_id || null,
+        onUndone: () => refreshSkills(),
+      });
+    } catch (err) {
+      saveBtn.disabled = false;
+      cancelBtn.disabled = false;
+      statusMsg.textContent =
+        err?.status === 404 || err?.status === 401
+          ? 'Custom skills require a connected Sprite backend.'
+          : err?.detail || err?.message || 'Could not save skill right now.';
+      statusMsg.classList.remove('hidden');
+      statusMsg.classList.add('tool-draft-card__status--error');
+    }
+  });
+
+  footer.append(cancelBtn, saveBtn);
+  form.append(heading, row, promptLabel, statusMsg, footer);
+  skillFormWrap.append(form);
+  queueMicrotask(() => titleInput.focus());
+}
+
 function renderSkillsGrid() {
   if (!skillsGrid) return;
+  if (newSkillBtn) {
+    newSkillBtn.classList.toggle('hidden', !spriteOnline);
+  }
   if (skillsData.length === 0) {
+    skillsSearch?.setCount(0, 0);
     renderEmptyState(
       skillsGrid,
       spriteOnline
@@ -2385,8 +2967,16 @@ function renderSkillsGrid() {
     return;
   }
 
+  const filtered = filterSkills(skillsData, skillsSearch?.getQuery() || '');
+  skillsSearch?.setCount(filtered.length, skillsData.length);
+
+  if (filtered.length === 0) {
+    renderEmptyState(skillsGrid, 'No playbooks match your search.');
+    return;
+  }
+
   skillsGrid.replaceChildren();
-  skillsData.forEach((skill) => {
+  filtered.forEach((skill) => {
     const card = document.createElement('article');
     card.className = 'skill-card card';
 
@@ -2399,6 +2989,12 @@ function renderSkillsGrid() {
 
     const badges = document.createElement('div');
     badges.className = 'skill-card__badges';
+    if (skill.builtin === false) {
+      const cb = document.createElement('span');
+      cb.className = 'badge badge--on-device';
+      cb.textContent = 'Custom';
+      badges.append(cb);
+    }
     if (skill.sensitivity === 'high') {
       const b = document.createElement('span');
       b.className = 'badge badge--private';
@@ -2421,9 +3017,12 @@ function renderSkillsGrid() {
 
     top.append(iconBox, badges);
 
+    const skillTitle = skill.title || skill.name || skill.id || 'Playbook';
+    const skillPrompt = skill.prompt ?? skill.markdown ?? '';
+
     const heading = document.createElement('h3');
     heading.className = 'skill-card__title';
-    heading.textContent = skill.title || skill.id || 'Playbook';
+    heading.textContent = skillTitle;
 
     const desc = document.createElement('p');
     desc.className = 'skill-card__desc';
@@ -2432,15 +3031,61 @@ function renderSkillsGrid() {
     const footer = document.createElement('div');
     footer.className = 'skill-card__footer';
 
-    const runBtn = document.createElement('button');
-    runBtn.type = 'button';
-    runBtn.className = 'btn-primary btn-sm skill-run-btn';
-    runBtn.innerHTML = `${iconMarkup('play', 14)}<span>Run</span>`;
-    runBtn.addEventListener('click', () => {
-      openChatWithPrompt(skill.prompt || '');
+    const manageWrap = document.createElement('div');
+    manageWrap.className = 'skill-card__actions';
+
+    if (skill.builtin === false && skill.id && spriteOnline) {
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'btn-ghost btn-sm';
+      editBtn.innerHTML = `${iconMarkup('edit', 14)}<span>Edit</span>`;
+      editBtn.addEventListener('click', () => {
+        editingSkill = { mode: 'edit', skill };
+        renderSkillEditor();
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn-ghost btn-sm';
+      delBtn.innerHTML = `${iconMarkup('trash', 14)}<span>Delete</span>`;
+      delBtn.addEventListener('click', async () => {
+        delBtn.disabled = true;
+        try {
+          const res = await spriteApi.deleteSkill(skill.id);
+          if (editingSkill?.skill?.id === skill.id) {
+            editingSkill = null;
+            renderSkillEditor();
+          }
+          await Promise.all([refreshSkills(), refreshTimeline()]);
+          showToast({
+            message: `Deleted skill "${skillTitle}"`,
+            checkpointId: res?.checkpoint_id || null,
+            onUndone: () => refreshSkills(),
+          });
+        } catch {
+          delBtn.disabled = false;
+        }
+      });
+
+      manageWrap.append(editBtn, delBtn);
+    }
+
+    const tryBtn = document.createElement('button');
+    tryBtn.type = 'button';
+    tryBtn.className = 'btn-primary btn-sm skill-run-btn';
+    tryBtn.innerHTML = `${iconMarkup('play', 14)}<span>Try it</span>`;
+    tryBtn.addEventListener('click', () => {
+      if (threadsController) {
+        void threadsController.startSkillThread({
+          title: skillTitle,
+          prompt: skillPrompt,
+        });
+      } else {
+        openChatWithPrompt(skillPrompt);
+      }
     });
 
-    footer.append(runBtn);
+    footer.append(manageWrap, tryBtn);
     card.append(top, heading, desc, footer);
     skillsGrid.append(card);
   });
@@ -2759,31 +3404,23 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     closeAllHomeMenus();
-    if (chatFindBar && !chatFindBar.classList.contains('hidden')) {
-      toggleChatSearch(false);
-    }
+    return;
+  }
+  if (!shouldFocusSearchOnSlash(e)) return;
+  if (currentView === 'reminders' && remindersSearch) {
+    e.preventDefault();
+    remindersSearch.focus();
+  } else if (currentView === 'inbox' && appSettings.showEmail && inboxSearch) {
+    e.preventDefault();
+    inboxSearch.focus();
+  } else if (currentView === 'skills' && skillsSearch) {
+    e.preventDefault();
+    skillsSearch.focus();
+  } else if (currentView === 'chat' && threadsController) {
+    e.preventDefault();
+    threadsController.focusSearch();
   }
 });
-
-// --- Chat Search ---
-function toggleChatSearch(forceOpen) {
-  if (!chatFindBar || !openChatSearchBtn) return;
-  const open =
-    typeof forceOpen === 'boolean' ? forceOpen : chatFindBar.classList.contains('hidden');
-  chatFindBar.classList.toggle('hidden', !open);
-  openChatSearchBtn.setAttribute('aria-expanded', String(open));
-  if (open) {
-    chatSearchInput?.focus();
-    applyChatSearchFilter();
-  } else {
-    if (chatSearchInput) chatSearchInput.value = '';
-    applyChatSearchFilter();
-  }
-}
-
-openChatSearchBtn?.addEventListener('click', () => toggleChatSearch());
-closeChatSearchBtn?.addEventListener('click', () => toggleChatSearch(false));
-chatSearchInput?.addEventListener('input', applyChatSearchFilter);
 
 // --- Event Listeners ---
 homeRefreshBtn?.addEventListener('click', () => {
@@ -2794,6 +3431,8 @@ homeRefreshBtn?.addEventListener('click', () => {
       refreshReminders(),
       refreshRoutingStats(),
       refreshWeather(),
+      goalsFeedController?.refreshGoals(),
+      goalsFeedController?.refreshFeed(),
       ...(appSettings.showEmail ? [refreshInbox()] : []),
     ]);
   } else {
@@ -2919,6 +3558,29 @@ settingsShowEmailCheckbox?.addEventListener('change', () => {
   }
 });
 
+settingsFeedForm?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const topics = normalizeFeedTopics(settingsFeedTopicsInput?.value || '');
+  appSettings = saveSettings({ feedTopics: topics });
+  if (settingsFeedTopicsInput) {
+    settingsFeedTopicsInput.value = topics.join(', ');
+  }
+  if (settingsFeedSaved) {
+    settingsFeedSaved.textContent = `Saved: ${topics.join(' · ')}`;
+    settingsFeedSaved.classList.remove('hidden');
+  }
+  if (spriteOnline) {
+    await goalsFeedController?.refreshFeed();
+  } else {
+    renderHome();
+  }
+});
+
+newSkillBtn?.addEventListener('click', () => {
+  editingSkill = editingSkill?.mode === 'new' ? null : { mode: 'new', skill: null };
+  renderSkillEditor();
+});
+
 document.querySelectorAll('.sample-chip').forEach((chip) => {
   chip.addEventListener('click', () => {
     chatInput.value = chip.dataset.prompt || '';
@@ -2969,6 +3631,7 @@ memoryForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const key = memKey.value.trim();
   const value = memValue.value.trim();
+  const kind = normalizeMemoryKind(memKind?.value || 'note');
   const tags = memTags.value
     .split(',')
     .map((t) => t.trim())
@@ -2978,14 +3641,14 @@ memoryForm.addEventListener('submit', async (e) => {
 
   if (isPrivate) {
     const updated = privateMemory.filter((n) => n.key !== key);
-    updated.unshift({ key, value, tags, updated_at: new Date().toISOString() });
+    updated.unshift({ key, value, kind, tags, updated_at: new Date().toISOString() });
     savePrivateMemory(updated);
     renderMemoryList();
     updateEmberState('remembering', { revertAfterMs: 1500 });
     showToast({ message: `Saved private note "${key}" on this device.`, durationMs: 3200 });
   } else {
     try {
-      const saved = await spriteApi.putMemory({ key, value, tags, private: false });
+      const saved = await spriteApi.putMemory({ key, value, tags, kind, private: false });
       await Promise.all([refreshMemory(), refreshTimeline()]);
       updateEmberState('remembering', { revertAfterMs: 1500 });
       showToast({
@@ -3003,6 +3666,7 @@ memoryForm.addEventListener('submit', async (e) => {
 
   memKey.value = '';
   memValue.value = '';
+  if (memKind) memKind.value = 'note';
   memTags.value = '';
   memPrivate.checked = false;
 });
@@ -3058,8 +3722,67 @@ function initDefaultDueTime() {
   remDue.value = inOneHour.toISOString().slice(0, 16);
 }
 
+function initParityControllers() {
+  remindersSearch = mountListSearchBar({
+    container: remindersSearchEl,
+    label: 'Search reminders',
+    onChange: () => renderRemindersView(),
+  });
+  inboxSearch = mountListSearchBar({
+    container: inboxSearchEl,
+    label: 'Search inbox',
+    onChange: () => renderInboxView(),
+  });
+  skillsSearch = mountListSearchBar({
+    container: skillsSearchEl,
+    label: 'Search playbooks',
+    onChange: () => renderSkillsGrid(),
+  });
+
+  goalsFeedController = createGoalsFeedController({
+    spriteApi,
+    isSpriteOnline: () => spriteOnline,
+    getSettings: () => appSettings,
+    showToast,
+    refreshTimeline,
+    openSettingsFeed: () => {
+      selectTab('settings');
+      settingsFeedTopicsInput?.focus();
+    },
+    openChatWithPrompt,
+    onStateChange: () => renderHome(),
+  });
+
+  threadsController = createThreadsController({
+    spriteApi,
+    isSpriteOnline: () => spriteOnline,
+    getFirebaseContext,
+    sidebarContainer: sidebarThreadsEl,
+    drawerContainer: drawerThreadsEl,
+    threadTitleEl,
+    chatViewEl: chatView,
+    chatMessagesEl: chatMessages,
+    openChatSearchBtn,
+    chatFindBar,
+    chatSearchInput,
+    chatSearchCount,
+    closeChatSearchBtn,
+    selectChatTab: () => selectTab('chat'),
+    prefillComposer: (text) => {
+      chatInput.value = text;
+      resizeChatInput();
+      chatInput.focus();
+    },
+    renderStoredMessages,
+    clearChatTranscript,
+    showToast,
+    refreshTimeline,
+  });
+}
+
 async function boot() {
   mountIcons();
+  initParityControllers();
   initEmberMascots();
   initDefaultDueTime();
   applyKeepOnDeviceSetting(appSettings.keepOnDevice, { persist: false });

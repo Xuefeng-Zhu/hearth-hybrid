@@ -265,12 +265,23 @@ test('tools helpers gate declarations, sanitize links, and never auto-send draft
     getToolDeclarations({ route: 'cloud', online: true, keepOnDevice: true, toolsStatus }).length,
     0
   );
-  assert.equal(getToolDeclarations({ route: 'cloud', online: true, toolsStatus }).length, 2);
+  assert.deepEqual(
+    getToolDeclarations({ route: 'cloud', online: true, toolsStatus }).map((d) => d.name),
+    ['web_search', 'draft_email', 'create_reminder', 'save_memory']
+  );
 
   let sendEmailCalled = false;
+  let createReminderCalled = false;
+  let putMemoryCalled = false;
   const fakeSprite = {
     sendEmail: async () => {
       sendEmailCalled = true;
+    },
+    createReminder: async () => {
+      createReminderCalled = true;
+    },
+    putMemory: async () => {
+      putMemoryCalled = true;
     },
     webSearch: async ({ query }) => ({
       provider: 'exa',
@@ -289,6 +300,22 @@ test('tools helpers gate declarations, sanitize links, and never auto-send draft
   assert.equal(sendEmailCalled, false);
   assert.equal(draftRes.functionResponse.response.status, 'awaiting_user_confirmation');
   assert.equal(draftRes.toolUse.status, 'awaiting_user_confirmation');
+
+  const remRes = await dispatchFunctionCall(
+    { name: 'create_reminder', args: { title: 'Pick up milk', due_at: '2026-12-01T17:00:00Z' } },
+    fakeSprite
+  );
+  assert.equal(createReminderCalled, false);
+  assert.equal(remRes.functionResponse.response.status, 'awaiting_user_confirmation');
+  assert.equal(remRes.toolUse.status, 'awaiting_user_confirmation');
+
+  const memRes = await dispatchFunctionCall(
+    { name: 'save_memory', args: { key: 'dentist', value: 'Dr. Chen', kind: 'person' } },
+    fakeSprite
+  );
+  assert.equal(putMemoryCalled, false);
+  assert.equal(memRes.functionResponse.response.status, 'awaiting_user_confirmation');
+  assert.equal(memRes.toolUse.status, 'awaiting_user_confirmation');
 
   const searchRes = await dispatchFunctionCall(
     { name: 'web_search', args: { query: 'parks near me' } },

@@ -78,10 +78,11 @@ export class SpriteClient {
     return this._credentials?.device_id ?? null;
   }
 
-  async _headers({ authenticated = true, extraHeaders } = {}) {
-    const headers = {
-      'Content-Type': 'application/json',
-    };
+  async _headers({ authenticated = true, hasBody = true, extraHeaders } = {}) {
+    const headers = {};
+    if (hasBody) {
+      headers['Content-Type'] = 'application/json';
+    }
     if (authenticated && this._credentials?.token) {
       headers.Authorization = `Bearer ${this._credentials.token}`;
     }
@@ -95,16 +96,27 @@ export class SpriteClient {
     return headers;
   }
 
+  async _parseResponse(res) {
+    if (res.status === 204) return {};
+    if (typeof res.text === 'function') {
+      const text = await res.text();
+      return text ? JSON.parse(text) : {};
+    }
+    return res.json();
+  }
+
   async _request(path, { method = 'GET', body, authenticated = true, extraHeaders } = {}) {
     if (authenticated && !this._credentials?.token) {
       await this.registerDevice();
     }
+    const hasBody = body !== undefined;
+    const serializedBody = hasBody ? JSON.stringify(body) : undefined;
     const usedToken = authenticated ? this._credentials?.token ?? null : null;
-    const headers = await this._headers({ authenticated, extraHeaders });
+    const headers = await this._headers({ authenticated, hasBody, extraHeaders });
     const res = await fetch(`${this.baseUrl}${path}`, {
       method,
       headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: serializedBody,
     });
 
     if (res.status === 401 && authenticated) {
@@ -115,24 +127,24 @@ export class SpriteClient {
       } else if (this._registerPromise) {
         await this._registerPromise;
       }
-      const retryHeaders = await this._headers({ authenticated: true, extraHeaders });
+      const retryHeaders = await this._headers({ authenticated: true, hasBody, extraHeaders });
       const retry = await fetch(`${this.baseUrl}${path}`, {
         method,
         headers: retryHeaders,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
+        body: serializedBody,
       });
       if (!retry.ok) {
         const errText = await retry.text().catch(() => '');
         throw buildApiError(method, path, retry.status, errText);
       }
-      return retry.json();
+      return this._parseResponse(retry);
     }
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
       throw buildApiError(method, path, res.status, errText);
     }
-    return res.json();
+    return this._parseResponse(res);
   }
 
   /** GET /healthz */
@@ -179,7 +191,7 @@ export class SpriteClient {
   }
 
   /** PUT /v1/memory (strictly non-private notes only) */
-  async putMemory({ key, value, tags = [], private: isPrivate = false }) {
+  async putMemory({ key, value, tags = [], kind = 'note', private: isPrivate = false }) {
     if (isPrivate) {
       throw new Error('Private memory notes must never be sent to the Sprite backend.');
     }
@@ -189,6 +201,7 @@ export class SpriteClient {
         key,
         value,
         tags,
+        kind: kind || 'note',
         private: false,
       },
     });
@@ -346,6 +359,215 @@ export class SpriteClient {
         to,
         subject,
         text,
+        confirmed: true,
+      },
+    });
+  }
+
+  /** GET /v1/threads */
+  async listThreads() {
+    const data = await this._request('/v1/threads');
+    return data.threads ?? [];
+  }
+
+  /** POST /v1/threads */
+  async createThread({ title } = {}) {
+    const body = typeof title === 'string' && title.trim() ? { title: title.trim() } : {};
+    return this._request('/v1/threads', {
+      method: 'POST',
+      body,
+    });
+  }
+
+  /** PUT /v1/threads/{id} */
+  async updateThread(id, patch = {}) {
+    const body = {};
+    if (patch.title !== undefined) body.title = patch.title;
+    if (patch.summary !== undefined) body.summary = patch.summary;
+    if (patch.pinned !== undefined) body.pinned = Boolean(patch.pinned);
+    return this._request(`/v1/threads/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body,
+    });
+  }
+
+  /** DELETE /v1/threads/{id} */
+  async deleteThread(id) {
+    return this._request(`/v1/threads/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  /** GET /v1/threads/{id}/messages?limit= */
+  async listThreadMessages(id, opts) {
+    const limit = typeof opts === 'number' ? opts : opts?.limit;
+    const qs = limit !== undefined && limit !== null ? `?limit=${encodeURIComponent(limit)}` : '';
+    const data = await this._request(`/v1/threads/${encodeURIComponent(id)}/messages${qs}`);
+    return {
+      thread: data?.thread ?? null,
+      messages: data?.messages ?? [],
+    };
+  }
+
+  /** POST /v1/threads/{id}/messages */
+  async addThreadMessage(id, { role, content, meta } = {}) {
+    const body = { role, content };
+    if (meta && typeof meta === 'object') {
+      body.meta = meta;
+    }
+    return this._request(`/v1/threads/${encodeURIComponent(id)}/messages`, {
+      method: 'POST',
+      body,
+    });
+  }
+
+  /** GET /v1/threads/search?q= */
+  async searchThreads(qOrOpts, opts) {
+    const query =
+      qOrOpts && typeof qOrOpts === 'object' ? String(qOrOpts.q ?? '') : String(qOrOpts ?? '');
+    const limit =
+      qOrOpts && typeof qOrOpts === 'object'
+        ? qOrOpts.limit
+        : typeof opts === 'number'
+          ? opts
+          : opts?.limit;
+    const params = new URLSearchParams({ q: query });
+    if (limit !== undefined && limit !== null) {
+      params.set('limit', String(limit));
+    }
+    const data = await this._request(`/v1/threads/search?${params.toString()}`);
+    return data.results ?? [];
+  }
+
+  /** POST /v1/skills */
+  async createSkill({ title, name, description = '', prompt, markdown } = {}) {
+    const resolvedTitle = String(title ?? name ?? '').trim();
+    const resolvedMarkdown = String(markdown ?? prompt ?? '');
+    return this._request('/v1/skills', {
+      method: 'POST',
+      body: {
+        title: resolvedTitle,
+        name: resolvedTitle,
+        description: String(description ?? ''),
+        markdown: resolvedMarkdown,
+        prompt: resolvedMarkdown,
+      },
+    });
+  }
+
+  /** PUT /v1/skills/{id} */
+  async updateSkill(id, { title, name, description = '', prompt, markdown } = {}) {
+    const resolvedTitle = String(title ?? name ?? '').trim();
+    const resolvedMarkdown = String(markdown ?? prompt ?? '');
+    return this._request(`/v1/skills/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: {
+        title: resolvedTitle,
+        name: resolvedTitle,
+        description: String(description ?? ''),
+        markdown: resolvedMarkdown,
+        prompt: resolvedMarkdown,
+      },
+    });
+  }
+
+  /** DELETE /v1/skills/{id} */
+  async deleteSkill(id) {
+    return this._request(`/v1/skills/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  /** GET /v1/goals */
+  async listGoals() {
+    const data = await this._request('/v1/goals');
+    return data.goals ?? [];
+  }
+
+  /** POST /v1/goals */
+  async createGoal({ title, target_date = null, progress = 0, notes = '' } = {}) {
+    const body = {
+      title: String(title ?? '').trim(),
+      progress: Number.isFinite(Number(progress)) ? Math.round(Number(progress)) : 0,
+      notes: String(notes ?? ''),
+    };
+    if (target_date) body.target_date = target_date;
+    return this._request('/v1/goals', {
+      method: 'POST',
+      body,
+    });
+  }
+
+  /** PUT /v1/goals/{id} */
+  async updateGoal(id, patch = {}) {
+    const body = { ...patch };
+    if (body.progress !== undefined) {
+      body.progress = Math.max(0, Math.min(100, Math.round(Number(body.progress) || 0)));
+    }
+    return this._request(`/v1/goals/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body,
+    });
+  }
+
+  /** DELETE /v1/goals/{id} */
+  async deleteGoal(id) {
+    return this._request(`/v1/goals/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  /** GET /v1/reminders/{id}/runs or /v1/reminders/runs?limit= */
+  async listReminderRuns(id, opts) {
+    let reminderId = id;
+    let limit = typeof opts === 'number' ? opts : opts?.limit;
+    if (id && typeof id === 'object') {
+      reminderId = id.id ?? null;
+      limit = id.limit;
+    }
+    const qs = limit !== undefined && limit !== null ? `?limit=${encodeURIComponent(limit)}` : '';
+    const path = reminderId
+      ? `/v1/reminders/${encodeURIComponent(reminderId)}/runs${qs}`
+      : `/v1/reminders/runs${qs}`;
+    const data = await this._request(path);
+    return data.runs ?? [];
+  }
+
+  /** POST /v1/reminders/{id}/cancel */
+  async cancelReminder(id) {
+    return this._request(`/v1/reminders/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+    });
+  }
+
+  /** POST /v1/feed */
+  async getFeed(topicsOrOpts = []) {
+    const rawTopics = Array.isArray(topicsOrOpts) ? topicsOrOpts : topicsOrOpts?.topics ?? [];
+    const topics = rawTopics
+      .map((t) => String(t ?? '').trim())
+      .filter(Boolean)
+      .slice(0, 4);
+    return this._request('/v1/feed', {
+      method: 'POST',
+      body: { topics },
+    });
+  }
+
+  /** POST /v1/inbox/{message_id}/reply (strictly requires explicit user confirmation) */
+  async replyInbox(messageIdOrOpts, opts = {}) {
+    const messageId =
+      messageIdOrOpts && typeof messageIdOrOpts === 'object'
+        ? messageIdOrOpts.messageId ?? messageIdOrOpts.id
+        : messageIdOrOpts;
+    const payload =
+      messageIdOrOpts && typeof messageIdOrOpts === 'object' ? messageIdOrOpts : opts;
+    if (payload?.confirmed !== true) {
+      throw new Error('User confirmation is required before sending an email reply.');
+    }
+    return this._request(`/v1/inbox/${encodeURIComponent(messageId)}/reply`, {
+      method: 'POST',
+      body: {
+        text: String(payload.text ?? '').trim(),
         confirmed: true,
       },
     });

@@ -9,6 +9,8 @@
 export const SETTINGS_STORAGE_KEY = 'hearth.settings.v1';
 export const DEVICE_STORAGE_KEY = 'hearth_hybrid_sprite_device_v1';
 
+export const DEFAULT_FEED_TOPICS = Object.freeze(['family activities Seattle', 'AI news']);
+
 export const DEFAULT_SETTINGS = Object.freeze({
   routingMode: 'smart_hybrid', // 'smart_hybrid' | 'keep_on_device'
   keepOnDevice: false,
@@ -17,7 +19,28 @@ export const DEFAULT_SETTINGS = Object.freeze({
   lat: null,
   lon: null,
   showEmail: true,
+  feedTopics: DEFAULT_FEED_TOPICS,
 });
+
+/**
+ * Parse and bound feed topics (1 to 4 non-empty strings, <= 120 chars each).
+ *
+ * @param {unknown} rawTopics
+ * @returns {string[]}
+ */
+export function normalizeFeedTopics(rawTopics) {
+  let items = [];
+  if (Array.isArray(rawTopics)) {
+    items = rawTopics;
+  } else if (typeof rawTopics === 'string') {
+    items = rawTopics.split(/[\n,]+/);
+  }
+  const cleaned = items
+    .map((item) => String(item ?? '').trim().slice(0, 120))
+    .filter(Boolean)
+    .slice(0, 4);
+  return cleaned.length > 0 ? cleaned : [...DEFAULT_FEED_TOPICS];
+}
 
 /**
  * Normalize a partial or untrusted settings object with safe defaults.
@@ -74,6 +97,7 @@ export function normalizeSettings(raw) {
     numLon <= 180;
 
   const showEmail = typeof obj.showEmail === 'boolean' ? obj.showEmail : DEFAULT_SETTINGS.showEmail;
+  const feedTopics = normalizeFeedTopics(obj.feedTopics);
 
   return {
     routingMode,
@@ -83,6 +107,7 @@ export function normalizeSettings(raw) {
     lat: hasValidCoords ? numLat : null,
     lon: hasValidCoords ? numLon : null,
     showEmail,
+    feedTopics,
   };
 }
 

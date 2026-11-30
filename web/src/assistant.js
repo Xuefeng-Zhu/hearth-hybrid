@@ -153,6 +153,7 @@ export async function runAssistant(prompt, options = {}) {
   let toolUses = [];
   let webSearches = [];
   let emailDrafts = [];
+  let approvals = [];
   let toolRounds = 0;
 
   async function resolveCloudTools() {
@@ -224,6 +225,23 @@ export async function runAssistant(prompt, options = {}) {
       subject: reinsert(draft.subject, redactionMapping),
       text: reinsert(draft.text, redactionMapping),
     }));
+    approvals = (chatRes.approvals || []).map((item) => {
+      if (item.name === 'create_reminder') {
+        return {
+          ...item,
+          title: reinsert(item.title, redactionMapping),
+          due_at: reinsert(item.due_at, redactionMapping),
+        };
+      }
+      if (item.name === 'save_memory') {
+        return {
+          ...item,
+          key: reinsert(item.key, redactionMapping),
+          value: reinsert(item.value, redactionMapping),
+        };
+      }
+      return item;
+    });
     toolRounds = chatRes.rounds;
 
     // Restore placeholders locally on device for user-facing reply text only
@@ -250,6 +268,7 @@ export async function runAssistant(prompt, options = {}) {
     toolUses = chatRes.toolUses;
     webSearches = chatRes.webSearches;
     emailDrafts = chatRes.emailDrafts;
+    approvals = chatRes.approvals || [];
     toolRounds = chatRes.rounds;
 
     const extraTokens = Math.ceil((chatRes.extraTextChars || 0) / 4);
@@ -315,6 +334,7 @@ export async function runAssistant(prompt, options = {}) {
     toolUses,
     webSearches,
     emailDrafts,
+    approvals,
     toolRounds,
   };
 }

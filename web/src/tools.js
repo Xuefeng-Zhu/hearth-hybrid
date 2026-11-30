@@ -54,6 +54,45 @@ export const DRAFT_EMAIL_DECLARATION = {
   }),
 };
 
+export const CREATE_REMINDER_DECLARATION = {
+  name: 'create_reminder',
+  description:
+    'Propose a household reminder for the user to review and approve in the app before scheduling. Never creates immediately.',
+  parameters: Schema.object({
+    properties: {
+      title: Schema.string({
+        description: 'Short reminder title.',
+      }),
+      due_at: Schema.string({
+        description: 'ISO-8601 timestamp when the reminder is due (e.g. 2026-12-01T17:00:00Z).',
+      }),
+      repeat: Schema.string({
+        description: 'Optional repeat schedule: none, daily, weekdays, weekly, or monthly.',
+      }),
+    },
+    optionalProperties: ['repeat'],
+  }),
+};
+
+export const SAVE_MEMORY_DECLARATION = {
+  name: 'save_memory',
+  description:
+    'Propose saving a household memory note for the user to review and approve in the app before saving. Never saves immediately.',
+  parameters: Schema.object({
+    properties: {
+      key: Schema.string({
+        description: 'Short key for the memory note (e.g. dentist, wifi_guest).',
+      }),
+      value: Schema.string({
+        description: 'Fact or note content to remember.',
+      }),
+      kind: Schema.string({
+        description: 'Memory note kind: note, profile, person, place, topic, or daily.',
+      }),
+    },
+  }),
+};
+
 /**
  * Check that a URL string is a safe http/https URL.
  *
@@ -104,6 +143,7 @@ export function getToolDeclarations(options = {}) {
   if (toolsStatus.send_email?.available === true) {
     declarations.push(DRAFT_EMAIL_DECLARATION);
   }
+  declarations.push(CREATE_REMINDER_DECLARATION, SAVE_MEMORY_DECLARATION);
   const activeSettings =
     options.settings ??
     (typeof options.showEmail === 'boolean' ? { showEmail: options.showEmail } : loadSettings());
@@ -241,6 +281,52 @@ export async function dispatchFunctionCall(call, spriteClient) {
     };
   }
 
+  if (name === 'create_reminder') {
+    const title = String(args.title ?? '').trim();
+    const due_at = String(args.due_at ?? '').trim();
+    const rawRepeat = String(args.repeat ?? 'none').trim().toLowerCase();
+    const repeat = rawRepeat || 'none';
+    const responseObj = { status: 'awaiting_user_confirmation' };
+
+    return {
+      functionResponse: {
+        ...idPatch,
+        name: 'create_reminder',
+        response: responseObj,
+      },
+      toolUse: {
+        name: 'create_reminder',
+        title,
+        due_at,
+        repeat,
+        status: 'awaiting_user_confirmation',
+      },
+    };
+  }
+
+  if (name === 'save_memory') {
+    const key = String(args.key ?? '').trim();
+    const value = String(args.value ?? '').trim();
+    const rawKind = String(args.kind ?? 'note').trim().toLowerCase();
+    const kind = rawKind || 'note';
+    const responseObj = { status: 'awaiting_user_confirmation' };
+
+    return {
+      functionResponse: {
+        ...idPatch,
+        name: 'save_memory',
+        response: responseObj,
+      },
+      toolUse: {
+        name: 'save_memory',
+        key,
+        value,
+        kind,
+        status: 'awaiting_user_confirmation',
+      },
+    };
+  }
+
   return {
     functionResponse: {
       ...idPatch,
@@ -282,6 +368,7 @@ export async function runChatWithTools({
       toolUses: [],
       webSearches: [],
       emailDrafts: [],
+      approvals: [],
       rounds: 0,
       extraTextChars: 0,
     };
@@ -319,9 +406,14 @@ export async function runChatWithTools({
   let text = finalResponse?.text?.() ?? '';
   const webSearches = toolUses.filter((u) => u.name === 'web_search');
   const emailDrafts = toolUses.filter((u) => u.name === 'draft_email');
+  const approvals = toolUses.filter(
+    (u) => u.name === 'create_reminder' || u.name === 'save_memory'
+  );
 
   if (!text.trim() && emailDrafts.length > 0) {
     text = 'I prepared an email draft below. Review the details and click Send to deliver it.';
+  } else if (!text.trim() && approvals.length > 0) {
+    text = 'I prepared a proposal below. Review the details and click Approve to apply it.';
   }
 
   return {
@@ -330,6 +422,7 @@ export async function runChatWithTools({
     toolUses,
     webSearches,
     emailDrafts,
+    approvals,
     rounds,
     extraTextChars,
   };

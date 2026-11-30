@@ -113,6 +113,8 @@
             <span data-icon="route"></span> Routing log
           </button>
 
+          <div id="sidebar-threads" class="threads-section hidden" aria-label="Chats"></div>
+
           <div class="workspace-settings">
             <p class="workspace-status" id="sidebar-status">
               <span class="dot" aria-hidden="true"></span>
@@ -391,6 +393,8 @@
             </div>
           </div>
 
+          <div id="inbox-search"></div>
+
           <div id="inbox-state"></div>
 
           <div id="inbox-workspace" class="inbox-workspace hidden">
@@ -438,7 +442,11 @@
             </div>
           </form>
 
+          <div id="reminders-search"></div>
+
           <div id="reminders-list" class="item-list"></div>
+
+          <section id="reminders-history" class="reminders-history hidden" aria-label="Reminder delivery history"></section>
         </section>
 
         <!-- Memory View -->
@@ -449,10 +457,21 @@
           </div>
 
           <form id="memory-form" class="card-form card">
-            <div class="form-row">
+            <div class="form-row form-row--three">
               <label class="field-group">
                 <span>Key</span>
                 <input id="mem-key" type="text" placeholder="e.g. wifi_guest" required />
+              </label>
+              <label class="field-group">
+                <span>Kind</span>
+                <select id="mem-kind">
+                  <option value="note">Notes</option>
+                  <option value="profile">Profile</option>
+                  <option value="person">People</option>
+                  <option value="place">Places</option>
+                  <option value="topic">Topics</option>
+                  <option value="daily">Daily</option>
+                </select>
               </label>
               <label class="field-group">
                 <span>Tags</span>
@@ -497,11 +516,19 @@
               <h2>Reusable playbooks</h2>
               <p>Start a household routine in Chat. High-sensitivity playbooks stay on device or redact personal details before cloud calls.</p>
             </div>
-            <button id="refresh-skills-btn" type="button" class="btn-secondary btn-sm">
-              <span data-icon="refresh" data-icon-size="16"></span>
-              <span>Refresh</span>
-            </button>
+            <div class="section-actions">
+              <button id="new-skill-btn" type="button" class="btn-primary btn-sm">
+                <span data-icon="plus" data-icon-size="16"></span>
+                <span>New skill</span>
+              </button>
+              <button id="refresh-skills-btn" type="button" class="btn-secondary btn-sm">
+                <span data-icon="refresh" data-icon-size="16"></span>
+                <span>Refresh</span>
+              </button>
+            </div>
           </div>
+          <div id="skill-form-wrap" class="hidden"></div>
+          <div id="skills-search"></div>
           <div id="skills-grid" class="skills-grid" aria-label="Skills"></div>
         </section>
 
@@ -655,6 +682,33 @@
                 This only hides email in this app. The server setting is unchanged.
               </p>
             </article>
+
+            <!-- 6. Feed topics -->
+            <article class="card settings-card" id="settings-feed-card">
+              <header class="home-card-header settings-card__header">
+                <span class="home-card-icon"><span data-icon="globe" data-icon-size="19"></span></span>
+                <h3>Feed topics</h3>
+              </header>
+              <form id="settings-feed-form" class="settings-weather-form" novalidate>
+                <label class="field-group" for="settings-feed-topics">
+                  <span>Topics (up to 4, comma or newline separated)</span>
+                  <textarea
+                    id="settings-feed-topics"
+                    rows="2"
+                    placeholder="family activities Seattle, AI news"
+                  ></textarea>
+                </label>
+                <div class="form-footer form-footer--end">
+                  <button id="settings-feed-save" type="submit" class="btn-primary btn-sm">
+                    Save topics
+                  </button>
+                </div>
+                <p id="settings-feed-saved" class="settings-resolved hidden" aria-live="polite"></p>
+              </form>
+              <p class="settings-note">
+                Fetched via your Sprite’s web search connector for the Home Feed card without calling an AI model.
+              </p>
+            </article>
           </div>
         </section>
       </main>
@@ -708,6 +762,8 @@
           <button type="button" class="nav-link tab" data-tab="routing" data-view="routing">
             <span data-icon="route"></span> Routing log
           </button>
+
+          <div id="drawer-threads" class="threads-section hidden" aria-label="Chats"></div>
 
           <div class="workspace-settings">
             <p class="workspace-status">
