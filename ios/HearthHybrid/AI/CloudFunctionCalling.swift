@@ -61,13 +61,23 @@ enum CloudFunctionCalling {
         )
     }
 
-    static func buildTools(for toolsStatus: ToolsStatus?) -> [Tool] {
+    static func isEmailEnabled(defaults: UserDefaults = .standard) -> Bool {
+        if defaults.object(forKey: HearthSettingsKeys.showEmail) == nil {
+            return true
+        }
+        return defaults.bool(forKey: HearthSettingsKeys.showEmail)
+    }
+
+    static func buildTools(
+        for toolsStatus: ToolsStatus?,
+        showEmail: Bool = isEmailEnabled()
+    ) -> [Tool] {
         guard let toolsStatus else { return [] }
         var declarations: [FunctionDeclaration] = []
         if toolsStatus.webSearchAvailable {
             declarations.append(webSearchDeclaration)
         }
-        if toolsStatus.sendEmailAvailable {
+        if showEmail && toolsStatus.sendEmailAvailable {
             declarations.append(draftEmailDeclaration)
         }
         guard !declarations.isEmpty else { return [] }
@@ -80,9 +90,10 @@ enum CloudFunctionCalling {
         prompt: String,
         spriteClient: SpriteClient?,
         toolsStatus: ToolsStatus?,
+        showEmail: Bool = isEmailEnabled(),
         maxRounds: Int = maxToolRounds
     ) async throws -> CloudToolTurnResult {
-        let tools = buildTools(for: toolsStatus)
+        let tools = buildTools(for: toolsStatus, showEmail: showEmail)
         let ai = FirebaseAI.firebaseAI(backend: .googleAI())
         let systemParts: [any Part] = [TextPart(systemPrompt)]
         let model = ai.generativeModel(

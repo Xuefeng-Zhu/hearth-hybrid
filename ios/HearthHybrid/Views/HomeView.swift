@@ -90,7 +90,9 @@ struct HomeView: View {
 
                         todayCard
                         weatherCard
-                        inboxCard
+                        if viewModel.showEmail {
+                            inboxCard
+                        }
                         memoryCard
                         routingCard
                         askEmberCard

@@ -18,6 +18,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -66,6 +69,7 @@ import com.frankzhu.hearthhybrid.ui.screens.HomeScreen
 import com.frankzhu.hearthhybrid.ui.screens.InboxScreen
 import com.frankzhu.hearthhybrid.ui.screens.MemoryScreen
 import com.frankzhu.hearthhybrid.ui.screens.RemindersScreen
+import com.frankzhu.hearthhybrid.ui.screens.SettingsScreen
 import com.frankzhu.hearthhybrid.ui.screens.SkillsScreen
 import com.frankzhu.hearthhybrid.ui.theme.HearthTheme
 import kotlinx.coroutines.launch
@@ -124,6 +128,12 @@ private enum class HearthDestination(
         icon = HearthIcons.Skill,
         selectedIcon = HearthIcons.Skill,
     ),
+    SETTINGS(
+        label = "Settings",
+        viewTitle = "Settings",
+        icon = Icons.Outlined.Settings,
+        selectedIcon = Icons.Rounded.Settings,
+    ),
 }
 
 private val DRAWER_DESTINATIONS = listOf(
@@ -151,6 +161,12 @@ fun HearthRootScreen(viewModel: HearthViewModel) {
         !state.isOnline -> "Offline mode"
         state.keepOnDevice -> "On-device only"
         else -> "Hybrid mode"
+    }
+
+    LaunchedEffect(state.showEmail) {
+        if (!state.showEmail && currentDestination == HearthDestination.INBOX) {
+            currentDestination = HearthDestination.HOME
+        }
     }
 
     LaunchedEffect(state.snackbarMessage?.id) {
@@ -226,7 +242,10 @@ fun HearthRootScreen(viewModel: HearthViewModel) {
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        DRAWER_DESTINATIONS.forEach { dest ->
+                        val visibleDrawerDestinations = DRAWER_DESTINATIONS.filter { dest ->
+                            state.showEmail || dest != HearthDestination.INBOX
+                        }
+                        visibleDrawerDestinations.forEach { dest ->
                             val isSelected = currentDestination == dest
                             NavigationDrawerItem(
                                 selected = isSelected,
@@ -267,26 +286,70 @@ fun HearthRootScreen(viewModel: HearthViewModel) {
 
                     HorizontalDivider(thickness = 1.dp, color = colors.border)
 
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Box(
+                        val isSettingsSelected = currentDestination == HearthDestination.SETTINGS
+                        NavigationDrawerItem(
+                            selected = isSettingsSelected,
+                            onClick = {
+                                currentDestination = HearthDestination.SETTINGS
+                                scope.launch { drawerState.close() }
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = if (isSettingsSelected) {
+                                        HearthDestination.SETTINGS.selectedIcon
+                                    } else {
+                                        HearthDestination.SETTINGS.icon
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = HearthDestination.SETTINGS.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isSettingsSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = NavigationDrawerItemDefaults.colors(
+                                selectedContainerColor = colors.navActive,
+                                unselectedContainerColor = Color.Transparent,
+                                selectedIconColor = colors.accent,
+                                unselectedIconColor = colors.muted,
+                                selectedTextColor = colors.selectionText,
+                                unselectedTextColor = colors.text,
+                            ),
+                        )
+
+                        Row(
                             modifier = Modifier
-                                .size(7.dp)
-                                .background(
-                                    color = if (state.isOnline) colors.connectionDot else colors.dangerFg,
-                                    shape = CircleShape,
-                                ),
-                        )
-                        Text(
-                            text = modeLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.secondaryText,
-                        )
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .background(
+                                        color = if (state.isOnline) colors.connectionDot else colors.dangerFg,
+                                        shape = CircleShape,
+                                    ),
+                            )
+                            Text(
+                                text = modeLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.secondaryText,
+                            )
+                        }
                     }
                 }
             }
@@ -450,6 +513,14 @@ fun HearthRootScreen(viewModel: HearthViewModel) {
                     HearthDestination.ARTIFACTS -> ArtifactsScreen(
                         state = state,
                         onRefresh = viewModel::refreshArtifacts,
+                    )
+
+                    HearthDestination.SETTINGS -> SettingsScreen(
+                        state = state,
+                        onToggleKeepOnDevice = viewModel::toggleKeepOnDevice,
+                        onSelectWeatherMode = viewModel::setWeatherMode,
+                        onSaveWeatherCity = viewModel::saveWeatherCity,
+                        onToggleShowEmail = viewModel::setShowEmail,
                     )
                 }
             }

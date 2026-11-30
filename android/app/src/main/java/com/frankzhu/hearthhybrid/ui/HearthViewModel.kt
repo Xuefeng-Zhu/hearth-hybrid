@@ -1,13 +1,16 @@
 package com.frankzhu.hearthhybrid.ui
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.frankzhu.hearthhybrid.HearthApp
+import com.frankzhu.hearthhybrid.ai.CloudFunctionCalling
 import com.frankzhu.hearthhybrid.ai.OnDeviceDownloadEvent
 import com.frankzhu.hearthhybrid.ai.OnDeviceStatus
 import com.frankzhu.hearthhybrid.assistant.AssistantResult
 import com.frankzhu.hearthhybrid.core.ActualSide
+import com.frankzhu.hearthhybrid.core.GeocodedCity
 import com.frankzhu.hearthhybrid.core.HearthHelpers
 import com.frankzhu.hearthhybrid.data.Artifact
 import com.frankzhu.hearthhybrid.data.InboxMessageDetail
@@ -20,16 +23,26 @@ import com.frankzhu.hearthhybrid.data.SpriteHttpException
 import com.frankzhu.hearthhybrid.data.TimelineEvent
 import com.frankzhu.hearthhybrid.data.ToolsStatus
 import com.frankzhu.hearthhybrid.data.WeatherResponse
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 import java.time.Instant
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToInt
+
+enum class WeatherLocationMode {
+    LOCATION,
+    CITY,
+}
 
 data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
@@ -124,6 +137,14 @@ data class HearthUiState(
     val savingReplyIds: Set<String> = emptySet(),
     val savedReplyIds: Set<String> = emptySet(),
     val snackbarMessage: HearthSnackbarMessage? = null,
+    val showEmail: Boolean = true,
+    val weatherMode: WeatherLocationMode = WeatherLocationMode.LOCATION,
+    val weatherCityLabel: String = "",
+    val weatherCityLat: Double? = null,
+    val weatherCityLon: Double? = null,
+    val isGeocodingCity: Boolean = false,
+    val weatherGeocodeError: String? = null,
+    val spriteDeviceLabel: String? = null,
 ) {
     val allContextNotes: List<MemoryNote>
         get() = privateNotes + syncedNotes
@@ -179,17 +200,15 @@ class HearthViewModel(
     private val app: HearthApp,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(
-        HearthUiState(
-            isOnline = app.networkMonitor.isOnline.value,
-            privateNotes = app.privateMemoryStore.loadAll(),
-        )
-    )
+    private val settingsPrefs = app.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _uiState = MutableStateFlow(buildInitialUiState())
     val uiState: StateFlow<HearthUiState> = _uiState.asStateFlow()
 
     private var downloadJob: Job? = null
 
     init {
+        CloudFunctionCalling.showEmailEnabled = _uiState.value.showEmail
         viewModelScope.launch {
             app.networkMonitor.isOnline.collect { online ->
                 _uiState.update { it.copy(isOnline = online) }
@@ -202,8 +221,171 @@ class HearthViewModel(
         refreshSpriteData()
     }
 
+    private fun buildInitialUiState(): HearthUiState {
+        val keepOnDevice = settingsPrefs.getBoolean(KEY_KEEP_ON_DEVICE, false)
+        val showEmail = settingsPrefs.getBoolean(KEY_SHOW_EMAIL, true)
+        val rawMode = settingsPrefs.getString(KEY_WEATHER_MODE, "location")
+        val weatherMode = if (rawMode == "city") WeatherLocationMode.CITY else WeatherLocationMode.LOCATION
+        val savedCity = settingsPrefs.getString(KEY_WEATHER_CITY, "")?.trim().orEmpty()
+        val rawLat = settingsPrefs.getString(KEY_WEATHER_LAT, null)?.toDoubleOrNull()
+        val rawLon = settingsPrefs.getString(KEY_WEATHER_LON, null)?.toDoubleOrNull()
+        val validCoords = rawLat != null && rawLon != null &&
+            rawLat.isFinite() && rawLon.isFinite() &&
+            rawLat in -90.0..90.0 && rawLon in -180.0..180.0
+        val cityLat = if (validCoords) rawLat else null
+        val cityLon = if (validCoords) rawLon else null
+        val initialWeatherLabel = if (weatherMode == WeatherLocationMode.CITY && cityLat != null && cityLon != null && savedCity.isNotEmpty()) {
+            savedCity
+        } else {
+            HearthHelpers.DEFAULT_WEATHER_LABEL
+        }
+
+        return HearthUiState(
+            keepOnDevice = keepOnDevice,
+            isOnline = app.networkMonitor.isOnline.value,
+            privateNotes = app.privateMemoryStore.loadAll(),
+            weatherLocationLabel = initialWeatherLabel,
+            showEmail = showEmail,
+            weatherMode = weatherMode,
+            weatherCityLabel = savedCity,
+            weatherCityLat = cityLat,
+            weatherCityLon = cityLon,
+            spriteDeviceLabel = app.spriteClient.deviceId,
+        )
+    }
+
     fun toggleKeepOnDevice(enabled: Boolean) {
+        settingsPrefs.edit().putBoolean(KEY_KEEP_ON_DEVICE, enabled).apply()
         _uiState.update { it.copy(keepOnDevice = enabled) }
+    }
+
+    fun setShowEmail(enabled: Boolean) {
+        CloudFunctionCalling.showEmailEnabled = enabled
+        settingsPrefs.edit().putBoolean(KEY_SHOW_EMAIL, enabled).apply()
+        _uiState.update { it.copy(showEmail = enabled) }
+        if (enabled && _uiState.value.isOnline) {
+            refreshInbox()
+        }
+    }
+
+    fun setWeatherMode(mode: WeatherLocationMode) {
+        when (mode) {
+            WeatherLocationMode.LOCATION -> {
+                settingsPrefs.edit().putString(KEY_WEATHER_MODE, "location").apply()
+                _uiState.update {
+                    it.copy(
+                        weatherMode = WeatherLocationMode.LOCATION,
+                        weatherGeocodeError = null,
+                    )
+                }
+                refreshWeather()
+            }
+
+            WeatherLocationMode.CITY -> {
+                val snapshot = _uiState.value
+                val hasCoords = snapshot.weatherCityLat != null && snapshot.weatherCityLon != null
+                if (hasCoords) {
+                    settingsPrefs.edit().putString(KEY_WEATHER_MODE, "city").apply()
+                }
+                _uiState.update {
+                    it.copy(
+                        weatherMode = WeatherLocationMode.CITY,
+                        weatherGeocodeError = null,
+                    )
+                }
+                if (hasCoords) {
+                    refreshWeather()
+                }
+            }
+        }
+    }
+
+    fun saveWeatherCity(rawQuery: String) {
+        val trimmed = rawQuery.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    weatherMode = WeatherLocationMode.CITY,
+                    weatherGeocodeError = "Enter a city name to look up.",
+                )
+            }
+            return
+        }
+
+        if (_uiState.value.isGeocodingCity) return
+
+        _uiState.update {
+            it.copy(
+                weatherMode = WeatherLocationMode.CITY,
+                isGeocodingCity = true,
+                weatherGeocodeError = null,
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                val resolved = fetchGeocodedCity(trimmed)
+                if (resolved == null) {
+                    _uiState.update {
+                        it.copy(
+                            isGeocodingCity = false,
+                            weatherGeocodeError = "No matching city found. Try another city name.",
+                        )
+                    }
+                    return@launch
+                }
+
+                settingsPrefs.edit()
+                    .putString(KEY_WEATHER_MODE, "city")
+                    .putString(KEY_WEATHER_CITY, resolved.label)
+                    .putString(KEY_WEATHER_LAT, resolved.lat.toString())
+                    .putString(KEY_WEATHER_LON, resolved.lon.toString())
+                    .apply()
+
+                _uiState.update {
+                    it.copy(
+                        weatherMode = WeatherLocationMode.CITY,
+                        weatherCityLabel = resolved.label,
+                        weatherCityLat = resolved.lat,
+                        weatherCityLon = resolved.lon,
+                        weatherLocationLabel = resolved.label,
+                        isGeocodingCity = false,
+                        weatherGeocodeError = null,
+                    )
+                }
+                refreshWeather()
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isGeocodingCity = false,
+                        weatherGeocodeError = t.message?.takeIf { msg -> msg.isNotBlank() }
+                            ?: "Could not look up that city right now.",
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun fetchGeocodedCity(query: String): GeocodedCity? = withContext(Dispatchers.IO) {
+        val urlStr = HearthHelpers.buildGeocodeUrl(query)
+        if (urlStr.isEmpty()) return@withContext null
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                throw IOException("Geocoding failed ($code)")
+            }
+            HearthHelpers.parseGeocodeResponse(body)
+        } finally {
+            conn.disconnect()
+        }
     }
 
     fun openWhySheet(message: ChatMessage) {
@@ -620,6 +802,7 @@ class HearthViewModel(
                         routeStats = stats,
                         isLoadingSprite = false,
                         spriteError = null,
+                        spriteDeviceLabel = app.spriteClient.deviceId,
                     )
                 }
             } catch (t: Throwable) {
@@ -627,19 +810,34 @@ class HearthViewModel(
                     it.copy(
                         isLoadingSprite = false,
                         spriteError = "Sprite unavailable (${app.spriteClient.baseUrl}): ${t.message ?: "offline"}",
+                        spriteDeviceLabel = app.spriteClient.deviceId,
                     )
                 }
             }
         }
         refreshToolsStatusQuietly()
         refreshWeather()
-        refreshInbox()
+        if (_uiState.value.showEmail) {
+            refreshInbox()
+        }
         refreshSkills()
         refreshArtifacts()
     }
 
     fun refreshWeather() {
         viewModelScope.launch {
+            val snapshot = _uiState.value
+            val useCity = snapshot.weatherMode == WeatherLocationMode.CITY &&
+                snapshot.weatherCityLat != null &&
+                snapshot.weatherCityLon != null
+            val targetLat = if (useCity) snapshot.weatherCityLat!! else HearthHelpers.DEFAULT_WEATHER_LAT
+            val targetLon = if (useCity) snapshot.weatherCityLon!! else HearthHelpers.DEFAULT_WEATHER_LON
+            val targetLabel = if (useCity) {
+                snapshot.weatherCityLabel.ifBlank { HearthHelpers.DEFAULT_WEATHER_LABEL }
+            } else {
+                HearthHelpers.DEFAULT_WEATHER_LABEL
+            }
+
             _uiState.update {
                 it.copy(
                     isLoadingWeather = true,
@@ -648,13 +846,13 @@ class HearthViewModel(
             }
             try {
                 val data = app.spriteClient.weather(
-                    lat = HearthHelpers.DEFAULT_WEATHER_LAT,
-                    lon = HearthHelpers.DEFAULT_WEATHER_LON,
+                    lat = targetLat,
+                    lon = targetLon,
                 )
                 _uiState.update {
                     it.copy(
                         weather = data,
-                        weatherLocationLabel = HearthHelpers.DEFAULT_WEATHER_LABEL,
+                        weatherLocationLabel = targetLabel,
                         isLoadingWeather = false,
                         weatherError = null,
                     )
@@ -1013,6 +1211,16 @@ class HearthViewModel(
             else ->
                 "Ember couldn't complete this request ($raw). Confirm google-services.json and your Firebase App Check debug token are registered."
         }
+    }
+
+    companion object {
+        private const val SETTINGS_PREFS_NAME = "hearth_settings_v1"
+        private const val KEY_KEEP_ON_DEVICE = "keep_on_device"
+        private const val KEY_SHOW_EMAIL = "show_email"
+        private const val KEY_WEATHER_MODE = "weather_mode"
+        private const val KEY_WEATHER_CITY = "weather_city"
+        private const val KEY_WEATHER_LAT = "weather_lat"
+        private const val KEY_WEATHER_LON = "weather_lon"
     }
 }
 

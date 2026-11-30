@@ -49,6 +49,9 @@ data class CloudToolTurnResult(
 object CloudFunctionCalling {
     const val MAX_TOOL_ROUNDS = 3
 
+    @Volatile
+    var showEmailEnabled: Boolean = true
+
     private val WEB_SEARCH_DECLARATION: FunctionDeclaration by lazy {
         FunctionDeclaration(
             name = "web_search",
@@ -79,11 +82,14 @@ object CloudFunctionCalling {
         )
     }
 
-    fun buildToolsForStatus(toolsStatus: ToolsStatus?): List<Tool> {
+    fun buildToolsForStatus(
+        toolsStatus: ToolsStatus?,
+        showEmail: Boolean = showEmailEnabled,
+    ): List<Tool> {
         if (toolsStatus == null) return emptyList()
         val declarations = buildList {
             if (toolsStatus.webSearchAvailable) add(WEB_SEARCH_DECLARATION)
-            if (toolsStatus.sendEmailAvailable) add(DRAFT_EMAIL_DECLARATION)
+            if (showEmail && toolsStatus.sendEmailAvailable) add(DRAFT_EMAIL_DECLARATION)
         }
         return if (declarations.isEmpty()) {
             emptyList()

@@ -381,6 +381,7 @@ fun HomeScreen(
         }
 
         // 3. Inbox card (latest 3)
+        if (state.showEmail) {
         item(key = "card_inbox") {
             HearthHomeCard(
                 icon = HearthIcons.Inbox,
@@ -481,6 +482,7 @@ fun HomeScreen(
                     }
                 }
             }
+        }
         }
 
         // 4. Memory card (count + latest notes)

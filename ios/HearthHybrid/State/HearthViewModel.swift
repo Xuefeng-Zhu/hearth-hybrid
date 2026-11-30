@@ -2,6 +2,21 @@ import Foundation
 import Helpers
 import Observation
 
+enum HearthSettingsKeys {
+    static let keepOnDevice = "hearth.settings.keepOnDevice"
+    static let showEmail = "hearth.settings.showEmail"
+    static let weatherMode = "hearth.settings.weatherMode"
+    static let weatherCity = "hearth.settings.weatherCity"
+    static let weatherLat = "hearth.settings.weatherLat"
+    static let weatherLon = "hearth.settings.weatherLon"
+    static let spriteCredentials = "hearth_hybrid_sprite_device_v1"
+}
+
+enum WeatherLocationMode: String, Sendable, Equatable {
+    case location
+    case city
+}
+
 /// Central SwiftUI state container for Home, Chat, Inbox, Reminders, Memory, Activity, Skills, and Artifacts.
 @Observable
 @MainActor
@@ -22,9 +37,32 @@ final class HearthViewModel {
         ),
     ]
     var draftPrompt: String = ""
-    var keepOnDevice: Bool = false
+    var keepOnDevice: Bool = false {
+        didSet {
+            if UserDefaults.standard.bool(forKey: HearthSettingsKeys.keepOnDevice) != keepOnDevice {
+                UserDefaults.standard.set(keepOnDevice, forKey: HearthSettingsKeys.keepOnDevice)
+            }
+        }
+    }
     var isSending: Bool = false
     var selectedWhy: WhyDetails?
+
+    // Persisted workspace settings
+    var showEmail: Bool = true {
+        didSet {
+            let stored = Self.readShowEmail(from: .standard)
+            if stored != showEmail {
+                UserDefaults.standard.set(showEmail, forKey: HearthSettingsKeys.showEmail)
+            }
+        }
+    }
+    var weatherMode: WeatherLocationMode = .location
+    var weatherCityLabel: String = ""
+    var weatherCityLat: Double?
+    var weatherCityLon: Double?
+    var isGeocodingCity: Bool = false
+    var weatherGeocodeError: String?
+    var registeredDeviceLabel: String?
 
     // Availability & connectivity state
     var onDeviceAvailability: OnDeviceAvailabilityStatus = .unavailable("Checking…")
@@ -92,6 +130,55 @@ final class HearthViewModel {
         self.privateStore = privateStore
         self.networkMonitor = networkMonitor
         self.coordinator = AssistantCoordinator(ai: ai, spriteClient: spriteClient)
+
+        let defaults = UserDefaults.standard
+        let savedKeepOnDevice = defaults.bool(forKey: HearthSettingsKeys.keepOnDevice)
+        let savedShowEmail = Self.readShowEmail(from: defaults)
+        let rawMode = defaults.string(forKey: HearthSettingsKeys.weatherMode) ?? "location"
+        let savedMode: WeatherLocationMode = (rawMode == "city") ? .city : .location
+        let savedCity = (defaults.string(forKey: HearthSettingsKeys.weatherCity) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawLat = defaults.string(forKey: HearthSettingsKeys.weatherLat).flatMap(Double.init)
+        let rawLon = defaults.string(forKey: HearthSettingsKeys.weatherLon).flatMap(Double.init)
+        let validCoords: Bool
+        if let lat = rawLat, let lon = rawLon,
+           lat.isFinite, lon.isFinite,
+           (-90.0...90.0).contains(lat), (-180.0...180.0).contains(lon)
+        {
+            validCoords = true
+        } else {
+            validCoords = false
+        }
+        let cityLat = validCoords ? rawLat : nil
+        let cityLon = validCoords ? rawLon : nil
+
+        self.keepOnDevice = savedKeepOnDevice
+        self.showEmail = savedShowEmail
+        self.weatherMode = savedMode
+        self.weatherCityLabel = savedCity
+        self.weatherCityLat = cityLat
+        self.weatherCityLon = cityLon
+        if savedMode == .city, cityLat != nil, cityLon != nil, !savedCity.isEmpty {
+            self.weatherLocationLabel = savedCity
+        }
+        self.registeredDeviceLabel = Self.loadRegisteredDeviceLabel(from: defaults)
+    }
+
+    private static func readShowEmail(from defaults: UserDefaults) -> Bool {
+        if defaults.object(forKey: HearthSettingsKeys.showEmail) == nil {
+            return true
+        }
+        return defaults.bool(forKey: HearthSettingsKeys.showEmail)
+    }
+
+    private static func loadRegisteredDeviceLabel(from defaults: UserDefaults = .standard) -> String? {
+        guard let data = defaults.data(forKey: HearthSettingsKeys.spriteCredentials),
+              let creds = try? JSONDecoder().decode(DeviceCredentials.self, from: data)
+        else {
+            return nil
+        }
+        let id = creds.deviceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return id.isEmpty ? nil : id
     }
 
     var isFirebaseConfigured: Bool { ai.isConfigured }
@@ -140,6 +227,7 @@ final class HearthViewModel {
 
     func boot() async {
         spriteBaseURL = await spriteClient.baseURLString
+        registeredDeviceLabel = Self.loadRegisteredDeviceLabel()
         privateNotes = await privateStore.load()
         await refreshAvailability()
         await refreshSprite()
@@ -181,9 +269,12 @@ final class HearthViewModel {
         if let stats = try? await spriteClient.getRouteLog() {
             remoteStats = stats
         }
+        registeredDeviceLabel = Self.loadRegisteredDeviceLabel()
         await refreshToolsStatusQuietly(force: false)
         await refreshWeather()
-        await refreshInbox()
+        if showEmail {
+            await refreshInbox()
+        }
         await refreshSkills()
         await refreshArtifacts()
     }
@@ -195,7 +286,90 @@ final class HearthViewModel {
         }
     }
 
-    // MARK: - Weather
+    // MARK: - Weather & Settings
+
+    func setKeepOnDevice(_ enabled: Bool) {
+        keepOnDevice = enabled
+    }
+
+    func setShowEmail(_ enabled: Bool) {
+        showEmail = enabled
+        if enabled && isOnline && spriteOnline {
+            Task { await refreshInbox() }
+        }
+    }
+
+    func setWeatherMode(_ mode: WeatherLocationMode) {
+        switch mode {
+        case .location:
+            UserDefaults.standard.set(WeatherLocationMode.location.rawValue, forKey: HearthSettingsKeys.weatherMode)
+            weatherMode = .location
+            weatherGeocodeError = nil
+            Task { await refreshWeather() }
+
+        case .city:
+            weatherMode = .city
+            weatherGeocodeError = nil
+            if weatherCityLat != nil && weatherCityLon != nil {
+                UserDefaults.standard.set(WeatherLocationMode.city.rawValue, forKey: HearthSettingsKeys.weatherMode)
+                Task { await refreshWeather() }
+            }
+        }
+    }
+
+    func saveWeatherCity(_ rawQuery: String) async {
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            weatherMode = .city
+            weatherGeocodeError = "Enter a city name to look up."
+            return
+        }
+        guard !isGeocodingCity else { return }
+
+        weatherMode = .city
+        isGeocodingCity = true
+        weatherGeocodeError = nil
+        defer { isGeocodingCity = false }
+
+        guard let url = HearthHelpers.buildGeocodeURL(for: trimmed) else {
+            weatherGeocodeError = "Invalid city query."
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 10
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                weatherGeocodeError = "Geocoding failed (\(http.statusCode))"
+                return
+            }
+            guard let resolved = HearthHelpers.parseGeocodeResponse(data) else {
+                weatherGeocodeError = "No matching city found. Try another city name."
+                return
+            }
+
+            let defaults = UserDefaults.standard
+            defaults.set(WeatherLocationMode.city.rawValue, forKey: HearthSettingsKeys.weatherMode)
+            defaults.set(resolved.label, forKey: HearthSettingsKeys.weatherCity)
+            defaults.set(String(resolved.lat), forKey: HearthSettingsKeys.weatherLat)
+            defaults.set(String(resolved.lon), forKey: HearthSettingsKeys.weatherLon)
+
+            weatherMode = .city
+            weatherCityLabel = resolved.label
+            weatherCityLat = resolved.lat
+            weatherCityLon = resolved.lon
+            weatherLocationLabel = resolved.label
+            weatherGeocodeError = nil
+
+            await refreshWeather()
+        } catch {
+            weatherGeocodeError = error.localizedDescription
+        }
+    }
 
     func refreshWeather() async {
         guard isOnline else { return }
@@ -203,13 +377,19 @@ final class HearthViewModel {
         weatherError = nil
         defer { isLoadingWeather = false }
 
+        let useCity = weatherMode == .city && weatherCityLat != nil && weatherCityLon != nil
+        let targetLat = useCity ? (weatherCityLat ?? HearthHelpers.defaultWeatherLat) : HearthHelpers.defaultWeatherLat
+        let targetLon = useCity ? (weatherCityLon ?? HearthHelpers.defaultWeatherLon) : HearthHelpers.defaultWeatherLon
+        let cleanCity = weatherCityLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetLabel = (useCity && !cleanCity.isEmpty) ? cleanCity : HearthHelpers.defaultWeatherLabel
+
         do {
             let data = try await spriteClient.weather(
-                lat: HearthHelpers.defaultWeatherLat,
-                lon: HearthHelpers.defaultWeatherLon
+                lat: targetLat,
+                lon: targetLon
             )
             weather = data
-            weatherLocationLabel = HearthHelpers.defaultWeatherLabel
+            weatherLocationLabel = targetLabel
             weatherError = nil
         } catch {
             weatherError = error.localizedDescription

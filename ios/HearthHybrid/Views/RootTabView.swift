@@ -10,6 +10,18 @@ enum HearthDestination: String, CaseIterable, Hashable, Identifiable, Sendable {
     case inbox
     case memory
     case skills
+    case settings
+
+    static let primaryDrawerDestinations: [HearthDestination] = [
+        .home,
+        .chat,
+        .timeline,
+        .artifacts,
+        .reminders,
+        .inbox,
+        .memory,
+        .skills,
+    ]
 
     var id: String { rawValue }
 
@@ -23,6 +35,7 @@ enum HearthDestination: String, CaseIterable, Hashable, Identifiable, Sendable {
         case .inbox: return "Inbox"
         case .memory: return "Memory"
         case .skills: return "Skills"
+        case .settings: return "Settings"
         }
     }
 
@@ -36,6 +49,7 @@ enum HearthDestination: String, CaseIterable, Hashable, Identifiable, Sendable {
         case .inbox: return "tray"
         case .memory: return "book"
         case .skills: return "sparkles"
+        case .settings: return "gearshape"
         }
     }
 }
@@ -99,6 +113,11 @@ struct RootTabView: View {
         .onChange(of: viewModel.isOnline) { _, isOnline in
             if isOnline {
                 Task { await viewModel.refreshSprite() }
+            }
+        }
+        .onChange(of: viewModel.showEmail) { _, showEmail in
+            if !showEmail && selectedDestination == .inbox {
+                selectDestination(.home)
             }
         }
         .alert("Hearth", isPresented: alertBinding) {
@@ -173,6 +192,9 @@ struct RootTabView: View {
                     selectDestination(.chat)
                 }
             )
+
+        case .settings:
+            SettingsView(viewModel: viewModel)
         }
     }
 
@@ -216,8 +238,11 @@ struct RootTabView: View {
                 .frame(height: 1)
 
             ScrollView {
+                let visibleDestinations = HearthDestination.primaryDrawerDestinations.filter {
+                    viewModel.showEmail || $0 != .inbox
+                }
                 VStack(alignment: .leading, spacing: 4) {
-                    ForEach(HearthDestination.allCases) { destination in
+                    ForEach(visibleDestinations) { destination in
                         drawerRow(for: destination)
                     }
                 }
@@ -229,20 +254,26 @@ struct RootTabView: View {
                 .fill(EmberTheme.border)
                 .frame(height: 1)
 
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(viewModel.isOnline ? EmberTheme.connectionDot : EmberTheme.errorFG)
-                    .frame(width: 7, height: 7)
+            VStack(alignment: .leading, spacing: 4) {
+                drawerRow(for: .settings)
 
-                Text(modeLabel)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(EmberTheme.secondaryText)
-                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(viewModel.isOnline ? EmberTheme.connectionDot : EmberTheme.errorFG)
+                        .frame(width: 7, height: 7)
 
-                Spacer(minLength: 0)
+                    Text(modeLabel)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(EmberTheme.secondaryText)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         }
         .frame(width: 288)
         .frame(maxHeight: .infinity)

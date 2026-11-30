@@ -1,6 +1,12 @@
 package com.frankzhu.hearthhybrid.core
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
 import java.net.URI
+import java.net.URLEncoder
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -10,6 +16,15 @@ import kotlin.math.roundToLong
 data class RedactedEmailPrompt(
     val prompt: String,
     val mapping: Map<String, String>,
+)
+
+data class GeocodedCity(
+    val name: String,
+    val admin1: String,
+    val country: String,
+    val label: String,
+    val lat: Double,
+    val lon: Double,
 )
 
 /**
@@ -247,5 +262,64 @@ object HearthHelpers {
         } catch (_: Throwable) {
             raw.take(16)
         }
+    }
+
+    /**
+     * Build the Open-Meteo keyless geocoding URL for a city search query.
+     */
+    fun buildGeocodeUrl(city: String?): String {
+        val trimmed = city?.trim().orEmpty()
+        if (trimmed.isEmpty()) return ""
+        val encoded = URLEncoder.encode(trimmed, Charsets.UTF_8.name()).replace("+", "%20")
+        return "https://geocoding-api.open-meteo.com/v1/search?count=1&name=$encoded"
+    }
+
+    /**
+     * Parse an Open-Meteo geocoding JSON payload (`{ "results": [...] }`) using
+     * `kotlinx.serialization.json` into a resolved `"Name, admin1, country"` [GeocodedCity],
+     * or `null` when there is no valid match.
+     */
+    fun parseGeocodeResponse(rawJson: String?): GeocodedCity? {
+        val text = rawJson?.trim().orEmpty()
+        if (text.isEmpty()) return null
+
+        val root = try {
+            Json.parseToJsonElement(text) as? JsonObject
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+
+        val results = root["results"] as? JsonArray ?: return null
+        val first = results.firstOrNull() as? JsonObject ?: return null
+
+        val lat = (first["latitude"] as? JsonPrimitive)?.doubleOrNull ?: return null
+        val lon = (first["longitude"] as? JsonPrimitive)?.doubleOrNull ?: return null
+        if (!lat.isFinite() || !lon.isFinite() || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) {
+            return null
+        }
+
+        val name = first.optGeocodeString("name")
+        if (name.isEmpty()) return null
+        val admin1 = first.optGeocodeString("admin1")
+        val country = first.optGeocodeString("country")
+
+        val label = listOf(name, admin1, country)
+            .filter { it.isNotEmpty() }
+            .joinToString(", ")
+
+        return GeocodedCity(
+            name = name,
+            admin1 = admin1,
+            country = country,
+            label = label,
+            lat = lat,
+            lon = lon,
+        )
+    }
+
+    private fun JsonObject.optGeocodeString(key: String): String {
+        val prim = this[key] as? JsonPrimitive ?: return ""
+        if (!prim.isString) return ""
+        return prim.content.trim()
     }
 }

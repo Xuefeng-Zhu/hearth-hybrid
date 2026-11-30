@@ -186,13 +186,14 @@ class FirebaseHybridAiClient(
         spriteClient: SpriteClient?,
         toolsStatus: ToolsStatus?,
     ): CloudToolTurnResult {
-        val tools = CloudFunctionCalling.buildToolsForStatus(toolsStatus)
+        val showEmail = CloudFunctionCalling.showEmailEnabled
+        val tools = CloudFunctionCalling.buildToolsForStatus(toolsStatus, showEmail = showEmail)
         if (tools.isEmpty() || spriteClient == null) {
             val plain = generate(AiRole.CLOUD, prompt)
             return CloudToolTurnResult(text = plain.text, ranOn = plain.ranOn)
         }
 
-        val cacheKey = (toolsStatus?.webSearchAvailable == true) to (toolsStatus?.sendEmailAvailable == true)
+        val cacheKey = (toolsStatus?.webSearchAvailable == true) to ((toolsStatus?.sendEmailAvailable == true) && showEmail)
         val toolModel = synchronized(cloudToolModelCache) {
             cloudToolModelCache.getOrPut(cacheKey) {
                 CloudFunctionCalling.createCloudModelWithTools(

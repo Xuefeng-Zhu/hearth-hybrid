@@ -13,6 +13,44 @@ public struct RedactedEmailPrompt: Sendable, Equatable {
     }
 }
 
+/// Resolved city returned by Open-Meteo geocoding (`HearthHelpers.parseGeocodeResponse`).
+public struct GeocodedCity: Codable, Sendable, Equatable {
+    public let name: String
+    public let admin1: String
+    public let country: String
+    public let label: String
+    public let lat: Double
+    public let lon: Double
+
+    public init(
+        name: String,
+        admin1: String = "",
+        country: String = "",
+        label: String,
+        lat: Double,
+        lon: Double
+    ) {
+        self.name = name
+        self.admin1 = admin1
+        self.country = country
+        self.label = label
+        self.lat = lat
+        self.lon = lon
+    }
+}
+
+private struct OpenMeteoGeocodeResponse: Codable, Sendable {
+    let results: [OpenMeteoGeocodeItem]?
+}
+
+private struct OpenMeteoGeocodeItem: Codable, Sendable {
+    let name: String?
+    let latitude: Double?
+    let longitude: Double?
+    let admin1: String?
+    let country: String?
+}
+
 /// Pure, Foundation-only helpers shared across Hearth Hybrid iOS UI and unit tests,
 /// mirroring `web/src/hearth-helpers.js` and Android's `HearthHelpers.kt`.
 public enum HearthHelpers {
@@ -296,6 +334,61 @@ public enum HearthHelpers {
         }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         return regex.firstMatch(in: text, range: range) != nil
+    }
+
+    /// Build the Open-Meteo keyless geocoding URL for a city search query.
+    public static func buildGeocodeURL(for city: String?) -> URL? {
+        guard let trimmed = city?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              var components = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")
+        else {
+            return nil
+        }
+        components.queryItems = [
+            URLQueryItem(name: "count", value: "1"),
+            URLQueryItem(name: "name", value: trimmed),
+        ]
+        return components.url
+    }
+
+    /// Parse an Open-Meteo geocoding JSON payload (`{ "results": [...] }`) via `Codable`
+    /// into a resolved `"Name, admin1, country"` `GeocodedCity`, or `nil` if no valid match.
+    public static func parseGeocodeResponse(_ data: Data) -> GeocodedCity? {
+        guard !data.isEmpty,
+              let decoded = try? JSONDecoder().decode(OpenMeteoGeocodeResponse.self, from: data),
+              let first = decoded.results?.first,
+              let lat = first.latitude,
+              let lon = first.longitude,
+              lat.isFinite,
+              lon.isFinite,
+              (-90.0...90.0).contains(lat),
+              (-180.0...180.0).contains(lon)
+        else {
+            return nil
+        }
+
+        let name = first.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !name.isEmpty else { return nil }
+        let admin1 = first.admin1?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let country = first.country?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        let label = [name, admin1, country]
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+
+        return GeocodedCity(
+            name: name,
+            admin1: admin1,
+            country: country,
+            label: label,
+            lat: lat,
+            lon: lon
+        )
+    }
+
+    public static func parseGeocodeResponse(_ jsonString: String) -> GeocodedCity? {
+        guard let data = jsonString.data(using: .utf8) else { return nil }
+        return parseGeocodeResponse(data)
     }
 
     private static func replacingRegex(_ pattern: String, in input: String, with template: String) -> String {
