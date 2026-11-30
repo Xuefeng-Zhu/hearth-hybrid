@@ -46,51 +46,11 @@
             type="button"
             class="nav-link tab"
             role="tab"
-            data-tab="inbox"
-            data-view="inbox"
-            aria-selected="false"
-          >
-            <span data-icon="inbox"></span> Inbox
-          </button>
-          <button
-            type="button"
-            class="nav-link tab"
-            role="tab"
-            data-tab="reminders"
-            data-view="reminders"
-            aria-selected="false"
-          >
-            <span data-icon="bell"></span> Reminders
-          </button>
-          <button
-            type="button"
-            class="nav-link tab"
-            role="tab"
-            data-tab="memory"
-            data-view="memory"
-            aria-selected="false"
-          >
-            <span data-icon="book"></span> Memory
-          </button>
-          <button
-            type="button"
-            class="nav-link tab"
-            role="tab"
             data-tab="timeline"
             data-view="timeline"
             aria-selected="false"
           >
             <span data-icon="clock"></span> Timeline
-          </button>
-          <button
-            type="button"
-            class="nav-link tab"
-            role="tab"
-            data-tab="skills"
-            data-view="skills"
-            aria-selected="false"
-          >
-            <span data-icon="skill"></span> Skills
           </button>
           <button
             type="button"
@@ -106,12 +66,53 @@
             type="button"
             class="nav-link tab"
             role="tab"
+            data-tab="reminders"
+            data-view="reminders"
+            aria-selected="false"
+          >
+            <span data-icon="bell"></span> Reminders
+          </button>
+          <button
+            type="button"
+            class="nav-link tab"
+            role="tab"
+            data-tab="inbox"
+            data-view="inbox"
+            aria-selected="false"
+          >
+            <span data-icon="inbox"></span> Inbox
+          </button>
+          <button
+            type="button"
+            class="nav-link tab"
+            role="tab"
+            data-tab="memory"
+            data-view="memory"
+            aria-selected="false"
+          >
+            <span data-icon="book"></span> Memory
+          </button>
+          <button
+            type="button"
+            class="nav-link tab"
+            role="tab"
+            data-tab="skills"
+            data-view="skills"
+            aria-selected="false"
+          >
+            <span data-icon="skill"></span> Skills
+          </button>
+          <button
+            type="button"
+            class="nav-link tab"
+            role="tab"
             data-tab="routing"
             data-view="routing"
             aria-selected="false"
           >
             <span data-icon="route"></span> Routing log
           </button>
+
         </nav>
 
         <nav class="workspace-settings" aria-label="Preferences">
@@ -537,90 +538,7 @@
           <div id="routing-stats" class="stats-grid"></div>
         </section>
       </main>
-
-      <!-- Mobile Bottom Navigation (5 items: Home, Chat, Inbox, Reminders, More) -->
-      <nav class="mobile-bottom-nav mobile-only" aria-label="Primary mobile navigation">
-        <button
-          type="button"
-          class="mobile-nav-item tab tab--active"
-          data-tab="home"
-          data-view="home"
-          aria-current="page"
-        >
-          <span class="mobile-nav-pill"><span data-icon="home" data-icon-size="20"></span></span>
-          <span class="mobile-nav-label">Home</span>
-        </button>
-        <button type="button" class="mobile-nav-item tab" data-tab="chat" data-view="chat">
-          <span class="mobile-nav-pill"><span data-icon="message" data-icon-size="20"></span></span>
-          <span class="mobile-nav-label">Chat</span>
-        </button>
-        <button type="button" class="mobile-nav-item tab" data-tab="inbox" data-view="inbox">
-          <span class="mobile-nav-pill"><span data-icon="inbox" data-icon-size="20"></span></span>
-          <span class="mobile-nav-label">Inbox</span>
-        </button>
-        <button type="button" class="mobile-nav-item tab" data-tab="reminders" data-view="reminders">
-          <span class="mobile-nav-pill"><span data-icon="bell" data-icon-size="20"></span></span>
-          <span class="mobile-nav-label">Reminders</span>
-        </button>
-        <button
-          type="button"
-          class="mobile-nav-item"
-          id="open-more-btn"
-          aria-haspopup="dialog"
-          aria-controls="more-sheet"
-          aria-expanded="false"
-        >
-          <span class="mobile-nav-pill"><span data-icon="more" data-icon-size="20"></span></span>
-          <span class="mobile-nav-label">More</span>
-        </button>
-      </nav>
     </div>
-
-    <!-- Mobile More Bottom Sheet (Memory, Timeline, Skills, Artifacts, Routing log + Settings) -->
-    <dialog class="mobile-only more-sheet" id="more-sheet" aria-labelledby="more-sheet-title">
-      <div class="more-sheet__inner">
-        <header class="more-sheet__header split-heading">
-          <h2 id="more-sheet-title">More</h2>
-          <form method="dialog">
-            <button type="submit" class="icon-button" aria-label="Close More menu">
-              <span data-icon="x" data-icon-size="20"></span>
-            </button>
-          </form>
-        </header>
-        <nav class="more-sheet__grid" aria-label="More views">
-          <button type="button" class="nav-link tab" data-tab="memory" data-view="memory">
-            <span data-icon="book"></span> Memory
-          </button>
-          <button type="button" class="nav-link tab" data-tab="timeline" data-view="timeline">
-            <span data-icon="clock"></span> Timeline
-          </button>
-          <button type="button" class="nav-link tab" data-tab="skills" data-view="skills">
-            <span data-icon="skill"></span> Skills
-          </button>
-          <button type="button" class="nav-link tab" data-tab="artifacts" data-view="artifacts">
-            <span data-icon="files"></span> Artifacts
-          </button>
-          <button type="button" class="nav-link tab" data-tab="routing" data-view="routing">
-            <span data-icon="route"></span> Routing log
-          </button>
-        </nav>
-        <div class="more-sheet__footer">
-          <p class="workspace-status">
-            <span class="dot" aria-hidden="true"></span>
-            <span id="more-mode-label">Hybrid mode</span>
-          </p>
-          <button
-            type="button"
-            class="nav-link settings-trigger"
-            id="more-settings-btn"
-            aria-haspopup="dialog"
-            aria-controls="settings-dialog"
-          >
-            <span data-icon="settings"></span> Settings
-          </button>
-        </div>
-      </div>
-    </dialog>
 
     <!-- Mobile Navigation Drawer -->
     <dialog class="mobile-only workspace-drawer" id="workspace-drawer" aria-labelledby="workspace-title">
@@ -649,27 +567,28 @@
           <button type="button" class="nav-link tab" data-tab="chat" data-view="chat">
             <span data-icon="message"></span> Chat
           </button>
-          <button type="button" class="nav-link tab" data-tab="inbox" data-view="inbox">
-            <span data-icon="inbox"></span> Inbox
-          </button>
-          <button type="button" class="nav-link tab" data-tab="reminders" data-view="reminders">
-            <span data-icon="bell"></span> Reminders
-          </button>
-          <button type="button" class="nav-link tab" data-tab="memory" data-view="memory">
-            <span data-icon="book"></span> Memory
-          </button>
           <button type="button" class="nav-link tab" data-tab="timeline" data-view="timeline">
             <span data-icon="clock"></span> Timeline
-          </button>
-          <button type="button" class="nav-link tab" data-tab="skills" data-view="skills">
-            <span data-icon="skill"></span> Skills
           </button>
           <button type="button" class="nav-link tab" data-tab="artifacts" data-view="artifacts">
             <span data-icon="files"></span> Artifacts
           </button>
+          <button type="button" class="nav-link tab" data-tab="reminders" data-view="reminders">
+            <span data-icon="bell"></span> Reminders
+          </button>
+          <button type="button" class="nav-link tab" data-tab="inbox" data-view="inbox">
+            <span data-icon="inbox"></span> Inbox
+          </button>
+          <button type="button" class="nav-link tab" data-tab="memory" data-view="memory">
+            <span data-icon="book"></span> Memory
+          </button>
+          <button type="button" class="nav-link tab" data-tab="skills" data-view="skills">
+            <span data-icon="skill"></span> Skills
+          </button>
           <button type="button" class="nav-link tab" data-tab="routing" data-view="routing">
             <span data-icon="route"></span> Routing log
           </button>
+
         </nav>
       </div>
       <div class="workspace-settings">
