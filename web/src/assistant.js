@@ -133,6 +133,8 @@ export async function runAssistant(prompt, options = {}) {
   const routeDecision = routeRequest({
     online,
     keepOnDevice,
+    // Default true: only an explicit "no on-device model" probe falls back to cloud.
+    onDeviceAvailable: options.onDeviceAvailable !== false,
     classifier,
   });
 

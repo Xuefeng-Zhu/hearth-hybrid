@@ -113,22 +113,23 @@
             <span data-icon="route"></span> Routing log
           </button>
 
-        </nav>
-
-        <nav class="workspace-settings" aria-label="Preferences">
-          <p class="workspace-status" id="sidebar-status">
-            <span class="dot" aria-hidden="true"></span>
-            <span id="sidebar-mode-label">Hybrid mode</span>
-          </p>
-          <button
-            type="button"
-            class="nav-link settings-trigger"
-            id="open-settings-btn"
-            aria-haspopup="dialog"
-            aria-controls="settings-dialog"
-          >
-            <span data-icon="settings"></span> Settings
-          </button>
+          <div class="workspace-settings">
+            <p class="workspace-status" id="sidebar-status">
+              <span class="dot" aria-hidden="true"></span>
+              <span id="sidebar-mode-label">Hybrid mode</span>
+            </p>
+            <button
+              type="button"
+              class="nav-link tab settings-trigger"
+              role="tab"
+              id="open-settings-btn"
+              data-tab="settings"
+              data-view="settings"
+              aria-selected="false"
+            >
+              <span data-icon="settings"></span> Settings
+            </button>
+          </div>
         </nav>
       </aside>
 
@@ -537,6 +538,125 @@
           </div>
           <div id="routing-stats" class="stats-grid"></div>
         </section>
+
+        <!-- Settings View -->
+        <section id="settings-view" class="view panel tab-pane settings-view" role="tabpanel" aria-labelledby="view-title">
+          <div class="section-intro">
+            <h2>Settings</h2>
+            <p>Configure hybrid routing, weather location, and workspace preferences on this device.</p>
+          </div>
+
+          <div class="settings-list">
+            <!-- 1. Routing -->
+            <article class="card settings-card">
+              <header class="home-card-header settings-card__header">
+                <span class="home-card-icon"><span data-icon="route" data-icon-size="19"></span></span>
+                <h3>Routing</h3>
+              </header>
+              <div class="home-detail settings-detail-control">
+                <label for="settings-routing-mode">Routing mode</label>
+                <select id="settings-routing-mode" class="settings-select">
+                  <option value="smart_hybrid">Smart hybrid</option>
+                  <option value="keep_on_device">Keep on device</option>
+                </select>
+              </div>
+              <p id="settings-routing-explanation" class="settings-note">
+                Private low-complexity notes stay on device; complex private prompts are redacted locally before cloud inference.
+              </p>
+            </article>
+
+            <!-- 2. On-device AI -->
+            <article class="card settings-card">
+              <header class="home-card-header settings-card__header">
+                <span class="home-card-icon"><span data-icon="sparkle" data-icon-size="19"></span></span>
+                <h3>On-device AI</h3>
+              </header>
+              <div class="home-detail">
+                <span>Chrome Built-in AI</span>
+                <span id="settings-nano-status" class="home-status">Checking…</span>
+              </div>
+              <p id="settings-nano-hint" class="settings-note"></p>
+            </article>
+
+            <!-- 3. Sprite sync -->
+            <article class="card settings-card">
+              <header class="home-card-header settings-card__header">
+                <span class="home-card-icon"><span data-icon="cloud" data-icon-size="19"></span></span>
+                <h3>Sprite sync</h3>
+              </header>
+              <div class="home-detail">
+                <span>Backend connection</span>
+                <span id="settings-sprite-status" class="home-status">Checking…</span>
+              </div>
+              <div class="home-detail hidden" id="settings-sprite-device-row">
+                <span>Registered device</span>
+                <span id="settings-sprite-device" class="home-status"></span>
+              </div>
+            </article>
+
+            <!-- 4. Weather location -->
+            <article class="card settings-card">
+              <header class="home-card-header settings-card__header">
+                <span class="home-card-icon"><span data-icon="sun" data-icon-size="19"></span></span>
+                <h3>Weather location</h3>
+              </header>
+              <form id="settings-weather-form" class="settings-weather-form" novalidate>
+                <div class="settings-radio-group" role="radiogroup" aria-label="Weather location">
+                  <label class="radio-label">
+                    <input
+                      type="radio"
+                      name="weather-mode"
+                      id="weather-mode-location"
+                      value="location"
+                      checked
+                    />
+                    <span>Use my location</span>
+                  </label>
+                  <label class="radio-label">
+                    <input
+                      type="radio"
+                      name="weather-mode"
+                      id="weather-mode-city"
+                      value="city"
+                    />
+                    <span>City</span>
+                  </label>
+                </div>
+                <div class="settings-city-row" id="settings-city-controls">
+                  <label class="visually-hidden" for="settings-weather-city">City</label>
+                  <input
+                    id="settings-weather-city"
+                    type="text"
+                    placeholder="e.g. Seattle or London"
+                    autocomplete="address-level2"
+                  />
+                  <button id="settings-weather-save" type="submit" class="btn-primary btn-sm">
+                    Save
+                  </button>
+                </div>
+                <p id="settings-weather-resolved" class="settings-resolved hidden" aria-live="polite"></p>
+                <p id="settings-weather-error" class="settings-error hidden" role="alert"></p>
+              </form>
+            </article>
+
+            <!-- 5. Email -->
+            <article class="card settings-card">
+              <header class="home-card-header settings-card__header">
+                <span class="home-card-icon"><span data-icon="mail" data-icon-size="19"></span></span>
+                <h3>Email</h3>
+              </header>
+              <div class="home-detail">
+                <label class="checkbox-label settings-checkbox" for="settings-show-email">
+                  <input type="checkbox" id="settings-show-email" checked />
+                  <span>Show Inbox and email drafts</span>
+                </label>
+              </div>
+              <p class="settings-note">
+                This only hides email in this app. The server setting is unchanged.
+              </p>
+            </article>
+          </div>
+        </section>
       </main>
     </div>
 
@@ -589,56 +709,22 @@
             <span data-icon="route"></span> Routing log
           </button>
 
-        </nav>
-      </div>
-      <div class="workspace-settings">
-        <p class="workspace-status">
-          <span class="dot" aria-hidden="true"></span>
-          <span id="drawer-mode-label">Hybrid mode</span>
-        </p>
-        <button
-          type="button"
-          class="nav-link settings-trigger"
-          id="drawer-settings-btn"
-          aria-haspopup="dialog"
-          aria-controls="settings-dialog"
-        >
-          <span data-icon="settings"></span> Settings
-        </button>
-      </div>
-    </dialog>
-
-    <!-- Workspace Settings Dialog -->
-    <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-dialog-title">
-      <div class="settings-dialog__inner">
-        <header class="settings-dialog__header split-heading">
-          <h2 id="settings-dialog-title">Workspace settings</h2>
-          <form method="dialog">
-            <button type="submit" class="icon-button" aria-label="Close settings">
-              <span data-icon="x" data-icon-size="18"></span>
+          <div class="workspace-settings">
+            <p class="workspace-status">
+              <span class="dot" aria-hidden="true"></span>
+              <span id="drawer-mode-label">Hybrid mode</span>
+            </p>
+            <button
+              type="button"
+              class="nav-link tab settings-trigger"
+              id="drawer-settings-btn"
+              data-tab="settings"
+              data-view="settings"
+            >
+              <span data-icon="settings"></span> Settings
             </button>
-          </form>
-        </header>
-        <div class="settings-dialog__body">
-          <div class="home-detail">
-            <span>Routing mode</span>
-            <span id="settings-routing-mode" class="home-status">Smart hybrid</span>
           </div>
-          <div class="home-detail">
-            <span>On-device AI</span>
-            <span id="settings-nano-status" class="home-status">Checking…</span>
-          </div>
-          <div class="home-detail">
-            <span>Sprite sync</span>
-            <span id="settings-sprite-status" class="home-status">Checking…</span>
-          </div>
-          <p class="settings-dialog__note" id="settings-nano-hint"></p>
-        </div>
-        <footer class="settings-dialog__footer">
-          <form method="dialog">
-            <button type="submit" class="btn-primary btn-sm">Done</button>
-          </form>
-        </footer>
+        </nav>
       </div>
     </dialog>
 

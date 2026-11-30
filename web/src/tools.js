@@ -14,6 +14,7 @@
  */
 
 import { Schema } from 'firebase/ai';
+import { filterToolDeclarations, loadSettings } from './settings.js';
 
 export const MAX_TOOL_ROUNDS = 3;
 
@@ -103,7 +104,10 @@ export function getToolDeclarations(options = {}) {
   if (toolsStatus.send_email?.available === true) {
     declarations.push(DRAFT_EMAIL_DECLARATION);
   }
-  return declarations;
+  const activeSettings =
+    options.settings ??
+    (typeof options.showEmail === 'boolean' ? { showEmail: options.showEmail } : loadSettings());
+  return filterToolDeclarations(declarations, activeSettings);
 }
 
 /**

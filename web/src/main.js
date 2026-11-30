@@ -21,6 +21,13 @@ import {
 import { createEmberMascot, setEmberPose } from './ember.js';
 import { mountIcons, iconMarkup, createIcon } from './icons.js';
 import { renderMarkdown } from './markdown.js';
+import {
+  loadSettings,
+  saveSettings,
+  geocodeCity,
+  filterToolsStatus,
+  getRegisteredDeviceLabel,
+} from './settings.js';
 
 const PRIVATE_MEMORY_KEY = 'hearth_hybrid_private_memory_v1';
 
@@ -34,12 +41,14 @@ const VIEW_TITLES = {
   skills: 'Skills',
   artifacts: 'Artifacts',
   routing: 'Routing log',
+  settings: 'Settings',
 };
 
-const MORE_VIEWS = new Set(['memory', 'timeline', 'skills', 'artifacts', 'routing']);
+const MORE_VIEWS = new Set(['memory', 'timeline', 'skills', 'artifacts', 'routing', 'settings']);
 
 // --- Local state ---
 let currentView = 'home';
+let appSettings = loadSettings();
 let syncedMemory = [];
 let privateMemory = loadPrivateMemory();
 let remindersData = [];
@@ -50,8 +59,14 @@ let selectedArtifactId = null;
 let weatherState = {
   loading: false,
   data: null,
-  locationLabel: DEFAULT_WEATHER_LOCATION.label,
-  coords: { lat: DEFAULT_WEATHER_LOCATION.lat, lon: DEFAULT_WEATHER_LOCATION.lon },
+  locationLabel:
+    appSettings.weatherMode === 'city' && appSettings.city
+      ? appSettings.city
+      : DEFAULT_WEATHER_LOCATION.label,
+  coords:
+    appSettings.weatherMode === 'city' && appSettings.lat !== null && appSettings.lon !== null
+      ? { lat: appSettings.lat, lon: appSettings.lon }
+      : { lat: DEFAULT_WEATHER_LOCATION.lat, lon: DEFAULT_WEATHER_LOCATION.lon },
   error: null,
 };
 let cachedGeoCoords = null;
@@ -105,11 +120,21 @@ const moreModeLabel = document.getElementById('more-mode-label');
 const openSettingsBtn = document.getElementById('open-settings-btn');
 const drawerSettingsBtn = document.getElementById('drawer-settings-btn');
 const moreSettingsBtn = document.getElementById('more-settings-btn');
-const settingsDialog = document.getElementById('settings-dialog');
-const settingsRoutingMode = document.getElementById('settings-routing-mode');
+const settingsRoutingSelect = document.getElementById('settings-routing-mode');
+const settingsRoutingExplanation = document.getElementById('settings-routing-explanation');
 const settingsNanoStatus = document.getElementById('settings-nano-status');
 const settingsSpriteStatus = document.getElementById('settings-sprite-status');
+const settingsSpriteDeviceRow = document.getElementById('settings-sprite-device-row');
+const settingsSpriteDevice = document.getElementById('settings-sprite-device');
 const settingsNanoHint = document.getElementById('settings-nano-hint');
+const settingsWeatherForm = document.getElementById('settings-weather-form');
+const weatherModeLocationRadio = document.getElementById('weather-mode-location');
+const weatherModeCityRadio = document.getElementById('weather-mode-city');
+const settingsWeatherCityInput = document.getElementById('settings-weather-city');
+const settingsWeatherSaveBtn = document.getElementById('settings-weather-save');
+const settingsWeatherResolved = document.getElementById('settings-weather-resolved');
+const settingsWeatherError = document.getElementById('settings-weather-error');
+const settingsShowEmailCheckbox = document.getElementById('settings-show-email');
 
 const onDeviceChip = document.getElementById('on-device-chip');
 const onDeviceLabel = document.getElementById('on-device-label');
@@ -579,6 +604,18 @@ function showToast({ message, checkpointId = null, onUndone = null, durationMs =
 
 // --- Weather Geolocation Helper ---
 function resolveWeatherLocation({ forceGeo = false } = {}) {
+  if (
+    appSettings.weatherMode === 'city' &&
+    appSettings.lat !== null &&
+    appSettings.lon !== null
+  ) {
+    return Promise.resolve({
+      lat: appSettings.lat,
+      lon: appSettings.lon,
+      label: appSettings.city || 'Saved city',
+      isFallback: false,
+    });
+  }
   if (cachedGeoCoords && !forceGeo) {
     return Promise.resolve(cachedGeoCoords);
   }
@@ -919,8 +956,8 @@ function renderHome() {
   // 2. Weather card
   const weatherCard = buildHomeWeatherCard();
 
-  // 3. Inbox card
-  const inboxCard = buildHomeInboxCard();
+  // 3. Inbox card (omitted when email UI is hidden in Settings)
+  const inboxCard = appSettings.showEmail ? buildHomeInboxCard() : null;
 
   // 2. Memory card
   const allNotes = getAllContextNotes();
@@ -1104,14 +1141,15 @@ function renderHome() {
       openChatWithPrompt('Give me a quick morning brief for our household today.'),
   });
 
-  homeGrid.replaceChildren(
+  const homeCards = [
     todayCard,
     weatherCard,
-    inboxCard,
+    ...(inboxCard ? [inboxCard] : []),
     memoryCard,
     routingCard,
-    askEmberCard
-  );
+    askEmberCard,
+  ];
+  homeGrid.replaceChildren(...homeCards);
 }
 
 // --- Chat Helpers & Message Rendering ---
@@ -1644,12 +1682,17 @@ async function submitChatPrompt(rawPrompt, { initialRedactionMapping = null } = 
   const thinkingEl = appendThinkingMessage();
 
   try {
+    const keepLocal = Boolean(
+      keepOnDeviceToggle ? keepOnDeviceToggle.checked : appSettings.keepOnDevice
+    );
     const res = await runAssistant(prompt, {
-      keepOnDevice: keepOnDeviceToggle.checked,
+      keepOnDevice: keepLocal,
       online: navigator.onLine,
+      // No on-device model (probe finished and said unavailable) -> cloud by default.
+      onDeviceAvailable: onDeviceState.status === 'checking' ? true : Boolean(onDeviceState.available),
       contextNotes: getAllContextNotes(),
       apiClient: spriteOnline ? spriteApi : null,
-      toolsStatus: spriteOnline ? toolsStatus : null,
+      toolsStatus: spriteOnline ? filterToolsStatus(toolsStatus, appSettings) : null,
       initialRedactionMapping: initialRedactionMapping || undefined,
     });
 
@@ -1679,60 +1722,158 @@ async function submitChatPrompt(rawPrompt, { initialRedactionMapping = null } = 
   }
 }
 
-// --- Status indicators ---
+// --- Status indicators & Settings sync ---
+function isKeepOnDeviceActive() {
+  return Boolean(keepOnDeviceToggle ? keepOnDeviceToggle.checked : appSettings.keepOnDevice);
+}
+
+function getRoutingExplanation(keepOnDevice) {
+  return keepOnDevice
+    ? 'Runs every prompt strictly on this device and disables cloud tools.'
+    : 'Private low-complexity notes stay on device; complex private prompts are redacted locally before cloud inference.';
+}
+
 function updateSidebarMode() {
+  const keepLocal = isKeepOnDeviceActive();
   const modeText = !navigator.onLine
     ? 'Offline mode'
-    : keepOnDeviceToggle?.checked
+    : keepLocal
       ? 'On-device only'
       : 'Hybrid mode';
   if (sidebarModeLabel) sidebarModeLabel.textContent = modeText;
   if (drawerModeLabel) drawerModeLabel.textContent = modeText;
   if (moreModeLabel) moreModeLabel.textContent = modeText;
-  if (settingsRoutingMode) settingsRoutingMode.textContent = modeText;
+  if (settingsRoutingSelect) {
+    settingsRoutingSelect.value = keepLocal ? 'keep_on_device' : 'smart_hybrid';
+  }
+  if (settingsRoutingExplanation) {
+    settingsRoutingExplanation.textContent = getRoutingExplanation(keepLocal);
+  }
 }
 
 function syncToolsGating() {
   if (isFirebaseConfigured()) {
-    syncCloudModelTools(toolsStatus, {
+    syncCloudModelTools(filterToolsStatus(toolsStatus, appSettings), {
       online: navigator.onLine && spriteOnline,
-      keepOnDevice: Boolean(keepOnDeviceToggle?.checked),
+      keepOnDevice: isKeepOnDeviceActive(),
     });
   }
 }
 
+function applyKeepOnDeviceSetting(enabled, { persist = false } = {}) {
+  const keepLocal = Boolean(enabled);
+  if (persist) {
+    appSettings = saveSettings({
+      keepOnDevice: keepLocal,
+      routingMode: keepLocal ? 'keep_on_device' : 'smart_hybrid',
+    });
+  }
+  if (keepOnDeviceToggle) {
+    keepOnDeviceToggle.checked = keepLocal;
+  }
+  if (settingsRoutingSelect) {
+    settingsRoutingSelect.value = keepLocal ? 'keep_on_device' : 'smart_hybrid';
+  }
+  if (settingsRoutingExplanation) {
+    settingsRoutingExplanation.textContent = getRoutingExplanation(keepLocal);
+  }
+  updateRoutePreview();
+}
+
+function applyEmailVisibility() {
+  const showEmail = appSettings.showEmail !== false;
+  document.querySelectorAll('[data-view="inbox"], [data-tab="inbox"]').forEach((el) => {
+    el.classList.toggle('hidden', !showEmail);
+    el.hidden = !showEmail;
+  });
+  if (settingsShowEmailCheckbox) {
+    settingsShowEmailCheckbox.checked = showEmail;
+  }
+  if (!showEmail && currentView === 'inbox') {
+    selectTab('home');
+  }
+  syncToolsGating();
+  renderHome();
+}
+
 function updateOnlineStatus() {
   const online = navigator.onLine;
-  offlinePill.classList.toggle('status-pill--online', online);
-  offlinePill.classList.toggle('status-pill--offline', !online);
-  offlineLabel.textContent = online ? 'Online' : 'Offline — local only';
+  if (offlinePill) {
+    offlinePill.classList.toggle('status-pill--online', online);
+    offlinePill.classList.toggle('status-pill--offline', !online);
+  }
+  if (offlineLabel) {
+    offlineLabel.textContent = online ? 'Online' : 'Offline — local only';
+  }
   updateRoutePreview();
   updateSidebarMode();
   syncToolsGating();
 }
 
 function updateRoutePreview() {
-  if (keepOnDeviceToggle.checked) {
-    routePreview.textContent = 'Forcing on-device (ONLY_ON_DEVICE)';
-    chatInput.placeholder = 'Message Hearth (on device)…';
+  if (isKeepOnDeviceActive()) {
+    if (routePreview) routePreview.textContent = 'Forcing on-device (ONLY_ON_DEVICE)';
+    if (chatInput) chatInput.placeholder = 'Message Hearth (on device)…';
   } else if (!navigator.onLine) {
-    routePreview.textContent = 'Offline — will use on-device fallback';
-    chatInput.placeholder = 'Message Hearth…';
+    if (routePreview) routePreview.textContent = 'Offline — will use on-device fallback';
+    if (chatInput) chatInput.placeholder = 'Message Hearth…';
   } else {
-    routePreview.textContent = 'Smart routing active';
-    chatInput.placeholder = 'Message Hearth…';
+    if (routePreview) routePreview.textContent = 'Smart routing active';
+    if (chatInput) chatInput.placeholder = 'Message Hearth…';
   }
   updateSidebarMode();
   syncToolsGating();
 }
 
-function syncSettingsModal() {
+function syncSettingsView() {
   const nanoDisplay = getOnDeviceDisplay();
-  if (settingsNanoStatus) settingsNanoStatus.textContent = nanoDisplay.label;
-  if (settingsSpriteStatus) {
-    settingsSpriteStatus.textContent = spriteOnline ? 'Connected' : 'Offline / Local';
+  if (settingsNanoStatus) {
+    settingsNanoStatus.className = `home-status ${nanoDisplay.statusClass}`.trim();
+    settingsNanoStatus.innerHTML = `<span class="home-dot ${nanoDisplay.dotClass}"></span>${escapeHtml(nanoDisplay.label)}`;
   }
-  if (settingsNanoHint) settingsNanoHint.textContent = onDeviceState.hint;
+  if (settingsSpriteStatus) {
+    const dotClass = spriteOnline ? 'home-dot--device' : 'home-dot--muted';
+    const label = spriteOnline ? 'Connected' : 'Offline / Local';
+    settingsSpriteStatus.innerHTML = `<span class="home-dot ${dotClass}"></span>${escapeHtml(label)}`;
+  }
+  const deviceLabel = getRegisteredDeviceLabel();
+  if (settingsSpriteDeviceRow && settingsSpriteDevice) {
+    if (deviceLabel) {
+      settingsSpriteDevice.textContent = deviceLabel;
+      settingsSpriteDeviceRow.classList.remove('hidden');
+    } else {
+      settingsSpriteDevice.textContent = '';
+      settingsSpriteDeviceRow.classList.add('hidden');
+    }
+  }
+  if (settingsNanoHint) {
+    settingsNanoHint.textContent = onDeviceState.hint || '';
+  }
+  if (weatherModeLocationRadio) {
+    weatherModeLocationRadio.checked = appSettings.weatherMode !== 'city';
+  }
+  if (weatherModeCityRadio) {
+    weatherModeCityRadio.checked = appSettings.weatherMode === 'city';
+  }
+  if (
+    settingsWeatherCityInput &&
+    document.activeElement !== settingsWeatherCityInput &&
+    !settingsWeatherCityInput.value &&
+    appSettings.city
+  ) {
+    settingsWeatherCityInput.value = appSettings.city;
+  }
+  if (settingsWeatherResolved) {
+    if (appSettings.weatherMode === 'city' && appSettings.city) {
+      settingsWeatherResolved.textContent = appSettings.city;
+      settingsWeatherResolved.classList.remove('hidden');
+    } else {
+      settingsWeatherResolved.classList.add('hidden');
+    }
+  }
+  if (settingsShowEmailCheckbox) {
+    settingsShowEmailCheckbox.checked = appSettings.showEmail !== false;
+  }
   updateSidebarMode();
 }
 
@@ -1756,7 +1897,7 @@ async function refreshOnDeviceChip() {
     onDeviceHint.classList.remove('hidden');
   }
   onDeviceHintText.textContent = probe.hint;
-  syncSettingsModal();
+  syncSettingsView();
   renderHome();
 }
 
@@ -1775,7 +1916,7 @@ async function checkSpriteHealth() {
   if (!navigator.onLine) {
     spriteOnline = false;
     spriteLabel.textContent = 'Sprite offline';
-    syncSettingsModal();
+    syncSettingsView();
     syncToolsGating();
     renderAllEmptyFallbacks();
     renderHome();
@@ -1787,7 +1928,7 @@ async function checkSpriteHealth() {
     spritePill.classList.remove('status-pill--muted');
     spritePill.classList.add('status-pill--online');
     spriteLabel.textContent = 'Sprite connected';
-    syncSettingsModal();
+    syncSettingsView();
     await Promise.all([
       refreshToolsStatus({ refresh: hasLoadedToolsOnce }),
       refreshMemory(),
@@ -1795,16 +1936,17 @@ async function checkSpriteHealth() {
       refreshTimeline(),
       refreshRoutingStats(),
       refreshWeather(),
-      refreshInbox(),
+      ...(appSettings.showEmail ? [refreshInbox()] : []),
       refreshSkills(),
       refreshArtifacts(),
     ]);
+    syncSettingsView();
   } catch {
     spriteOnline = false;
     spritePill.classList.remove('status-pill--online');
     spritePill.classList.add('status-pill--muted');
     spriteLabel.textContent = 'Sprite unreachable';
-    syncSettingsModal();
+    syncSettingsView();
     syncToolsGating();
     renderAllEmptyFallbacks();
     renderRoutingStats(null);
@@ -2495,9 +2637,10 @@ async function refreshRoutingStats() {
   renderRoutingStats(null);
 }
 
-// --- Navigation, Mobile Drawer, More Sheet & Dialogs ---
-function selectTab(target) {
-  if (!target || !(target in VIEW_TITLES)) return;
+// --- Navigation, Mobile Drawer, More Sheet & Settings View ---
+function selectTab(rawTarget) {
+  if (!rawTarget || !(rawTarget in VIEW_TITLES)) return;
+  const target = rawTarget === 'inbox' && !appSettings.showEmail ? 'home' : rawTarget;
   currentView = target;
 
   document.querySelectorAll('[data-view], .tab').forEach((b) => {
@@ -2525,7 +2668,8 @@ function selectTab(target) {
   }
 
   document.querySelectorAll('.tab-pane').forEach((pane) => {
-    pane.classList.toggle('tab-pane--active', pane.id === `tab-${target}`);
+    const isActivePane = pane.id === `tab-${target}` || pane.id === `${target}-view`;
+    pane.classList.toggle('tab-pane--active', isActivePane);
   });
   if (viewTitle) {
     viewTitle.textContent = VIEW_TITLES[target] || 'Hearth';
@@ -2545,19 +2689,11 @@ function selectTab(target) {
   if (target === 'skills') refreshSkills();
   if (target === 'artifacts') refreshArtifacts();
   if (target === 'routing') refreshRoutingStats();
+  if (target === 'settings') syncSettingsView();
 }
 
-function openSettingsModal() {
-  if (workspaceDrawer?.open) {
-    workspaceDrawer.close();
-  }
-  if (moreSheet?.open) {
-    moreSheet.close();
-  }
-  syncSettingsModal();
-  if (settingsDialog && typeof settingsDialog.showModal === 'function') {
-    settingsDialog.showModal();
-  }
+function openSettingsView() {
+  selectTab('settings');
 }
 
 if (openMenuBtn && workspaceDrawer) {
@@ -2599,17 +2735,18 @@ if (openMoreBtn && moreSheet) {
   });
 }
 
-if (settingsDialog) {
-  settingsDialog.addEventListener('click', (e) => {
-    if (e.target === settingsDialog) {
-      settingsDialog.close();
-    }
-  });
+document.querySelectorAll('.settings-trigger').forEach((btn) => {
+  if (!btn.dataset.view) {
+    btn.addEventListener('click', openSettingsView);
+  }
+});
+if (openSettingsBtn && !openSettingsBtn.dataset.view) {
+  openSettingsBtn.addEventListener('click', openSettingsView);
 }
-
-openSettingsBtn?.addEventListener('click', openSettingsModal);
-drawerSettingsBtn?.addEventListener('click', openSettingsModal);
-moreSettingsBtn?.addEventListener('click', openSettingsModal);
+if (drawerSettingsBtn && !drawerSettingsBtn.dataset.view) {
+  drawerSettingsBtn.addEventListener('click', openSettingsView);
+}
+moreSettingsBtn?.addEventListener('click', openSettingsView);
 
 document.addEventListener('click', (e) => {
   closeAllHomeMenus();
@@ -2657,25 +2794,130 @@ homeRefreshBtn?.addEventListener('click', () => {
       refreshReminders(),
       refreshRoutingStats(),
       refreshWeather(),
-      refreshInbox(),
+      ...(appSettings.showEmail ? [refreshInbox()] : []),
     ]);
   } else {
     checkSpriteHealth();
   }
 });
 
-onDeviceChip.addEventListener('click', () => {
+onDeviceChip?.addEventListener('click', () => {
   const willShow = onDeviceHint.classList.contains('hidden');
   onDeviceHint.classList.toggle('hidden', !willShow);
   onDeviceChip.setAttribute('aria-expanded', String(willShow));
 });
 
-dismissHintBtn.addEventListener('click', () => {
+dismissHintBtn?.addEventListener('click', () => {
   onDeviceHint.classList.add('hidden');
   onDeviceChip.setAttribute('aria-expanded', 'false');
 });
 
-keepOnDeviceToggle.addEventListener('change', updateRoutePreview);
+keepOnDeviceToggle?.addEventListener('change', () => {
+  applyKeepOnDeviceSetting(keepOnDeviceToggle.checked, { persist: true });
+});
+
+settingsRoutingSelect?.addEventListener('change', () => {
+  applyKeepOnDeviceSetting(settingsRoutingSelect.value === 'keep_on_device', {
+    persist: true,
+  });
+});
+
+weatherModeLocationRadio?.addEventListener('change', () => {
+  if (!weatherModeLocationRadio.checked) return;
+  appSettings = saveSettings({ weatherMode: 'location' });
+  settingsWeatherError?.classList.add('hidden');
+  settingsWeatherResolved?.classList.add('hidden');
+  refreshWeather({ forceGeo: false });
+});
+
+weatherModeCityRadio?.addEventListener('change', () => {
+  if (!weatherModeCityRadio.checked) return;
+  settingsWeatherError?.classList.add('hidden');
+  if (appSettings.lat !== null && appSettings.lon !== null) {
+    appSettings = saveSettings({ weatherMode: 'city' });
+    if (settingsWeatherResolved && appSettings.city) {
+      settingsWeatherResolved.textContent = appSettings.city;
+      settingsWeatherResolved.classList.remove('hidden');
+    }
+    refreshWeather();
+  } else {
+    settingsWeatherCityInput?.focus();
+  }
+});
+
+settingsWeatherForm?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const rawCity = settingsWeatherCityInput?.value.trim() || '';
+  if (weatherModeCityRadio) {
+    weatherModeCityRadio.checked = true;
+  }
+  if (!rawCity) {
+    if (settingsWeatherError) {
+      settingsWeatherError.textContent = 'Enter a city name to look up.';
+      settingsWeatherError.classList.remove('hidden');
+    }
+    return;
+  }
+
+  if (settingsWeatherError) {
+    settingsWeatherError.textContent = '';
+    settingsWeatherError.classList.add('hidden');
+  }
+  if (settingsWeatherSaveBtn) {
+    settingsWeatherSaveBtn.disabled = true;
+    settingsWeatherSaveBtn.textContent = 'Saving…';
+  }
+
+  try {
+    const resolved = await geocodeCity(rawCity);
+    if (!resolved) {
+      if (settingsWeatherError) {
+        settingsWeatherError.textContent = 'No matching city found. Try another city name.';
+        settingsWeatherError.classList.remove('hidden');
+      }
+      return;
+    }
+
+    appSettings = saveSettings({
+      weatherMode: 'city',
+      city: resolved.city,
+      lat: resolved.lat,
+      lon: resolved.lon,
+    });
+    if (weatherModeCityRadio) {
+      weatherModeCityRadio.checked = true;
+    }
+    if (settingsWeatherResolved) {
+      settingsWeatherResolved.textContent = resolved.label;
+      settingsWeatherResolved.classList.remove('hidden');
+    }
+    weatherState = {
+      ...weatherState,
+      locationLabel: resolved.label,
+      coords: { lat: resolved.lat, lon: resolved.lon },
+    };
+    await refreshWeather();
+  } catch (err) {
+    if (settingsWeatherError) {
+      settingsWeatherError.textContent =
+        err?.message || 'Could not look up that city right now.';
+      settingsWeatherError.classList.remove('hidden');
+    }
+  } finally {
+    if (settingsWeatherSaveBtn) {
+      settingsWeatherSaveBtn.disabled = false;
+      settingsWeatherSaveBtn.textContent = 'Save';
+    }
+  }
+});
+
+settingsShowEmailCheckbox?.addEventListener('change', () => {
+  appSettings = saveSettings({ showEmail: settingsShowEmailCheckbox.checked });
+  applyEmailVisibility();
+  if (appSettings.showEmail && spriteOnline && inboxState.messages.length === 0) {
+    refreshInbox();
+  }
+});
 
 document.querySelectorAll('.sample-chip').forEach((chip) => {
   chip.addEventListener('click', () => {
@@ -2820,6 +3062,9 @@ async function boot() {
   mountIcons();
   initEmberMascots();
   initDefaultDueTime();
+  applyKeepOnDeviceSetting(appSettings.keepOnDevice, { persist: false });
+  applyEmailVisibility();
+  syncSettingsView();
   updateOnlineStatus();
   renderAllEmptyFallbacks();
   renderRoutingStats(null);

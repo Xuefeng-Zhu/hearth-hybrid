@@ -54,6 +54,27 @@ export const DEFAULT_POLICY = {
       reason: 'Device is offline; running on device.',
     },
     {
+      id: 'ondevice_unavailable_sensitive',
+      description: 'No on-device model on this device; private request is redacted on device (regex) before falling back to cloud.',
+      when: {
+        onDeviceAvailable: false,
+        'classifier.sensitive': true,
+      },
+      route: 'redact_then_cloud',
+      badge: 'Redacted → Cloud',
+      reason: 'No on-device model here; private details redacted before cloud.',
+    },
+    {
+      id: 'ondevice_unavailable_cloud',
+      description: 'No on-device model on this device; fall back to cloud by default.',
+      when: {
+        onDeviceAvailable: false,
+      },
+      route: 'cloud',
+      badge: 'Cloud',
+      reason: 'No on-device model on this device; using cloud.',
+    },
+    {
       id: 'sensitive_low_local',
       description: 'Private or sensitive request with low complexity stays strictly on device.',
       when: {
